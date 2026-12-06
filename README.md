@@ -2,49 +2,27 @@
 
 Tables in, vocabulary out.
 
-Tabulary drafts a business ontology from a relational database with an LLM, lets a data steward review
-it in a web UI, and serves the result as OWL plus an [Ontop](https://ontop-vkg.org/) mapping, so SPARQL
-runs over the live database. LLM clients reach it through MCP. Everything runs with `docker compose up`;
-no cloud account is needed, and the LLM can be a local Ollama model.
+Draft a business ontology from a relational database with an LLM, review it in a web UI, and query the
+live database with SPARQL through [Ontop](https://ontop-vkg.org/). Runs with `docker compose up`.
 
 ![Review screen: a steward explains two role codes and Tabulary adds the Policyholder and Agent subclasses](docs/review.png)
 
-## Why
-
-A schema says that `agreement_party_role.party_role_code` is a `varchar`. It does not say that `PH` is the
-policyholder and `AG` is the agent who sold the policy. An LLM that writes SQL from the schema alone has to
-guess, and so does every new colleague.
-
-Tabulary turns that knowledge into a reviewed vocabulary that people and agents share, in standard
-formats (OWL, R2RML) that outlive any one tool.
-
 ## Example
 
-The bundled insurance demo has the table `agreement_party_role` with a `party_role_code` column.
-
-1. Tabulary drafts the class `AgreementPartyRole` with a label and a description.
-2. The steward types one sentence into the review screen: *"'PH' means the party is the Policyholder of
-   the agreement, 'AG' means the party is the Agent who sold it."*
-3. Tabulary proposes two subclasses, and the steward approves them.
-
-The export then contains the classes:
+The schema says `agreement_party_role.party_role_code` is a `varchar`. It does not say that `PH` is the
+policyholder and `AG` the agent. The steward types that one sentence into the review screen, approves the
+two proposed subclasses, and the export contains:
 
 ```turtle
-:Policyholder a owl:Class ; rdfs:label "Policyholder" ;
-    rdfs:comment "A party that is the policyholder of the agreement." ;
-    rdfs:subClassOf :AgreementPartyRole .
+:Policyholder a owl:Class ; rdfs:label "Policyholder" ; rdfs:subClassOf :AgreementPartyRole .
 ```
 
-and the mapping that ties them to rows:
-
 ```
-mappingId   M24
-target      <.../agreement_party_role/agreement_identifier={agreement_identifier};...> a :Policyholder .
+target      <.../agreement_party_role/...> a :Policyholder .
 source      SELECT * FROM "agreement_party_role" WHERE "party_role_code" = 'PH'
 ```
 
-From here `?role a :Policyholder` is a valid SPARQL pattern. Ontop rewrites it to the SQL above, and no
-client needs to know the code `PH` again.
+Now `?role a :Policyholder` works in SPARQL, and no client needs to know the code `PH`.
 
 ## How it works
 
@@ -77,13 +55,11 @@ Structure that comes from the database (tables, columns, foreign-key relations) 
 rejected; unreviewed terms carry `tabulary:reviewStatus "unreviewed"`. Structure the LLM adds (value
 subclasses, superclasses) is exported only after approval.
 
-You choose how much of the data the LLM sees: schema only, column statistics, or sample values
-(`stats_level`). Use sample values only with a model you are allowed to send them to.
+`stats_level` sets what the LLM sees: schema only, column statistics, or sample values.
 
 ## How it compares
 
-Two larger open-source projects draft a semantic layer from a database in a similar way. This is how they
-differ, as of December 2026, according to each project's README.
+As of December 2026, from each project's README:
 
 | | Tabulary | [NVIDIA Auto Ontology](https://github.com/NVIDIA/auto-ontology) | [AWS Context Ontology Accelerator](https://github.com/aws/context-ontology-accelerator) |
 |---|---|---|---|
@@ -93,17 +69,11 @@ differ, as of December 2026, according to each project's README.
 | Sources | PostgreSQL | 11 SQL engines | Databases and unstructured documents |
 | Extras | None: no user accounts, no access control | Web chat, access control, evaluation harness, 4 model roles | Namespaces, role-based access control |
 
-Tabulary is much smaller than both. Pick it when you want standard OWL and R2RML artifacts you can load
-into other tools, real SPARQL over the live database, and something you can read end to end in an afternoon.
+## Limits
 
-## Status and limits
-
+- PostgreSQL only.
+- No authentication on the web UI or the MCP endpoint: keep it on a trusted network.
 - Early-stage, single-author project.
-- PostgreSQL is the only supported source.
-- The web UI and the MCP endpoint have no authentication. Run them on a trusted network, or put an
-  authenticating reverse proxy in front.
-- The draft is a starting point. Meaning that is not in the database (what a code stands for, which rows
-  count as active) has to come from a person, through the review screen.
 
 ## Run
 
@@ -191,18 +161,14 @@ subtype links may be dropped) are meaningful.
 
 ### Question answering
 
-`bench/qa/run.py` asks the same questions under three conditions, with Claude Code (`sonnet`) as the client:
-raw schema with SQL, the Tabulary vocabulary with SQL, and the Tabulary vocabulary with SPARQL.
+`bench/qa/run.py`, with Claude Code (`sonnet`) as the client:
 
 | Database | Raw schema + SQL | Tabulary + SQL | Tabulary + SPARQL |
 |---|---|---|---|
 | Insurance demo (clean names, foreign keys) | 10/10 | 10/10 | 10/10 |
 | Retail demo (abbreviated names, undocumented codes, logical deletes, no foreign keys) | 8/9 | 9/9 | 9/9 |
 
-The retail set has ten questions; one is left out because its gold answer is ambiguous. On a clean schema
-the vocabulary makes no difference. On the messy one it fixed the single wrong answer, which needed a
-definition the schema does not contain. This is a small sample with one model: it shows direction, not a
-publishable accuracy.
+One retail question is left out because its gold answer is ambiguous. Small sample, one model.
 
 ## License
 
