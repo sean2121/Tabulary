@@ -168,12 +168,7 @@ def llm_json(system: str, prompt: str) -> dict:
     p = el._cache_path("llm", el.LLM_MODEL + "\n" + system + "\n" + prompt)
     if p.exists():
         return json.loads(p.read_text())
-    resp = el.llm_client.chat.completions.create(
-        model=el.LLM_MODEL,
-        temperature=0,
-        response_format={"type": "json_object"},
-        messages=[{"role": "system", "content": system}, {"role": "user", "content": prompt}],
-    )
+    resp = el.chat_json(system, prompt)
     out = json.loads(resp.choices[0].message.content or "{}")
     out["_usage"] = {"in": resp.usage.prompt_tokens, "out": resp.usage.completion_tokens}
     p.write_text(json.dumps(out, ensure_ascii=False, indent=1))
@@ -611,7 +606,7 @@ def main() -> None:
     ap.add_argument("--boot", default=str(BOOT_OBDA), help="Ontop bootstrap .obda")
     ap.add_argument("--gold", default=None, help="gold YAML for scoring. Default: gold_r2rml.yaml for the YAML input and the demo database catalog, otherwise no scoring")
     ap.add_argument("--out", default=str(OUT))
-    ap.add_argument("--provider", choices=list(el.PROVIDERS), default="deepseek")
+    ap.add_argument("--provider", default="deepseek", help="openai | deepseek | ollama, optionally with a model: openai:gpt-5")
     ap.add_argument("--domain", default=None, help="business domain hint (e.g. 'P&C insurance'). If omitted the LLM infers it from the schema")
     ap.add_argument("--no-harmonize", action="store_true")
     ap.add_argument("--ns", default="http://example.org/ontology/v1/")

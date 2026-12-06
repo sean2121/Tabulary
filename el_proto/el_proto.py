@@ -24,7 +24,7 @@ from pathlib import Path
 
 import numpy as np
 import yaml
-from openai import OpenAI
+from openai import BadRequestError, OpenAI
 from rdflib import OWL, RDF, RDFS, Graph, Namespace, URIRef
 
 HERE = Path(__file__).parent
@@ -33,24 +33,55 @@ CACHE = Path(os.environ.get("TABULARY_CACHE_DIR", str(HERE / "cache")))  # LLM /
 SCHEMA_ORG = Namespace("https://schema.org/")
 EMBED_MODEL = "text-embedding-3-small"
 
-# LLM providers: openai (gpt-4.1-mini) / deepseek (deepseek-chat, OpenAI-compatible API) / ollama (local)
+# LLM providers, all through the OpenAI-compatible API. "model" is only the default: a provider spec may name
+# another one as "provider:model" (for example "openai:gpt-5"), and the UI lists what the provider offers.
 PROVIDERS = {
-    "openai": {"model": "gpt-4.1-mini", "base_url": None, "env": "OPENAI_API_KEY"},
-    "deepseek": {"model": "deepseek-chat", "base_url": "https://api.deepseek.com", "env": "DEEPSEEK_API_KEY"},
+    "openai": {"model": os.environ.get("OPENAI_MODEL", "gpt-4.1-mini"), "base_url": None, "env": "OPENAI_API_KEY"},
+    "deepseek": {"model": os.environ.get("DEEPSEEK_MODEL", "deepseek-chat"), "base_url": "https://api.deepseek.com", "env": "DEEPSEEK_API_KEY"},
     "ollama": {"model": os.environ.get("OLLAMA_MODEL", "mistral:latest"), "base_url": os.environ.get("OLLAMA_BASE_URL", "http://localhost:11434/v1"), "env": None},
 }
-LLM_MODEL = "gpt-4.1-mini"
+LLM_MODEL = PROVIDERS["openai"]["model"]
 client = None  # embeddings client (needs an OpenAI key); created on first use so the app starts without one
 llm_client = None
+_NOT_CHAT = ("embedding", "tts", "whisper", "audio", "realtime", "image", "dall-e", "moderation", "transcribe",
+             "search", "instruct", "babbage", "davinci", "sora")
+_NO_TEMPERATURE: set[str] = set()  # models that only accept the default temperature
 
 
-def set_provider(name: str) -> None:
-    global LLM_MODEL, llm_client
-    import os
-
+def _provider_client(name: str) -> OpenAI:
     cfg = PROVIDERS[name]
-    LLM_MODEL = cfg["model"]
-    llm_client = OpenAI(api_key=os.environ[cfg["env"]] if cfg["env"] else "ollama", base_url=cfg["base_url"])
+    if cfg["env"] and not os.environ.get(cfg["env"]):
+        raise RuntimeError(f"environment variable {cfg['env']} is not set (add it to .env and restart)")
+    return OpenAI(api_key=os.environ[cfg["env"]] if cfg["env"] else "ollama", base_url=cfg["base_url"])
+
+
+def set_provider(spec: str) -> None:
+    """spec is "provider" (its default model) or "provider:model"."""
+    global LLM_MODEL, llm_client
+    name, _, model = spec.partition(":")
+    LLM_MODEL = model or PROVIDERS[name]["model"]
+    llm_client = _provider_client(name)
+
+
+def list_models(name: str) -> list[str]:
+    """Chat models the provider offers with the configured key, newest first."""
+    models = [m for m in _provider_client(name).models.list() if not any(x in m.id for x in _NOT_CHAT)]
+    models.sort(key=lambda m: (-(getattr(m, "created", 0) or 0), m.id))
+    return [m.id for m in models]
+
+
+def chat_json(system: str, prompt: str):
+    """One JSON-mode completion at temperature 0; models that reject a temperature get their default."""
+    kwargs = dict(model=LLM_MODEL, response_format={"type": "json_object"},
+                  messages=[{"role": "system", "content": system}, {"role": "user", "content": prompt}])
+    if LLM_MODEL not in _NO_TEMPERATURE:
+        try:
+            return llm_client.chat.completions.create(temperature=0, **kwargs)
+        except BadRequestError as e:
+            if "temperature" not in str(e):
+                raise
+            _NO_TEMPERATURE.add(LLM_MODEL)
+    return llm_client.chat.completions.create(**kwargs)
 
 # ──────────────────────────────── 1. Extract ────────────────────────────────
 
@@ -367,12 +398,7 @@ def judge(table: dict, cands: dict) -> dict:
     p = _cache_path("llm", LLM_MODEL + "\n" + SYSTEM + "\n" + prompt)
     if p.exists():
         return json.loads(p.read_text())
-    resp = llm_client.chat.completions.create(
-        model=LLM_MODEL,
-        temperature=0,
-        response_format={"type": "json_object"},
-        messages=[{"role": "system", "content": SYSTEM}, {"role": "user", "content": prompt}],
-    )
+    resp = chat_json(SYSTEM, prompt)
     out = json.loads(resp.choices[0].message.content or "{}")
     out["_usage"] = {"in": resp.usage.prompt_tokens, "out": resp.usage.completion_tokens}
     p.write_text(json.dumps(out, ensure_ascii=False, indent=1))
@@ -404,7 +430,7 @@ def main() -> None:
     ap.add_argument("--no-llm", action="store_true", help="candidate generation and recall@k only")
     ap.add_argument("--verbose", action="store_true")
     ap.add_argument("--retriever", choices=["bm25", "embed"], default="bm25")
-    ap.add_argument("--provider", choices=list(PROVIDERS), default="openai")
+    ap.add_argument("--provider", default="openai", help="openai | deepseek | ollama, optionally with a model: openai:gpt-5")
     ap.add_argument("--gold", default="gold_r2rml.yaml", help="gold file (gold.yaml = derived by hand, gold_r2rml.yaml = derived from R2RML)")
     args = ap.parse_args()
     set_provider(args.provider)

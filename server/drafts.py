@@ -455,9 +455,27 @@ def _panel_ctx(draft_id: str, status: str, table: str | None) -> dict:
     return ctx
 
 
+@router.get("/ui/models", response_class=HTMLResponse)
+def ui_models(provider: str = "deepseek"):
+    """<option> list for the model select: what the chosen provider offers with the configured key."""
+    from html import escape
+    if provider not in el.PROVIDERS:
+        raise HTTPException(400, "unknown provider")
+    default = el.PROVIDERS[provider]["model"]
+    try:
+        models = el.list_models(provider)
+    except Exception as e:  # no key, provider unreachable: fall back to the default model and say why
+        return HTMLResponse(f'<option value="">{escape(default)} (default; model list unavailable: {escape(str(e))[:120]})</option>')
+    if default not in models:
+        models.insert(0, default)
+    return HTMLResponse("".join(f'<option value="{escape(m)}"{" selected" if m == default else ""}>{escape(m)}</option>' for m in models))
+
+
 @router.post("/ui/drafts", response_class=HTMLResponse)
 def ui_create(request: Request, connection_id: str = Form(""), conninfo: str = Form(DEFAULT_CONNINFO), schema_name: str = Form("public"), provider: str = Form("deepseek"),
-              stats_level: str = Form("counts"), domain: str = Form("")):
+              model: str = Form(""), stats_level: str = Form("counts"), domain: str = Form("")):
+    if model:
+        provider = f"{provider}:{model}"
     d = create_draft(DraftIn(connection_id=connection_id or None, conninfo=conninfo, schema_name=schema_name, provider=provider, stats_level=stats_level, domain=domain or None))
     if request.headers.get("HX-Request"):
         resp = templates.TemplateResponse(request, "draft_panel.html", _panel_ctx(d["id"], "all", None))

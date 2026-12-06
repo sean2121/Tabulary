@@ -30,7 +30,8 @@
       <select name="schema_name" hx-get="/ui/connections/{{ conn.id }}/tables" hx-target="#tables" hx-swap="outerHTML" hx-trigger="change">
         {% for s in schemas %}<option value="{{ s.name }}" {{ 'selected' if s.name == schema }}>{{ s.name }} ({{ s.tables }} tables)</option>{% endfor %}
       </select></label>
-    <label>LLM <select name="provider"><option value="deepseek">deepseek-chat</option><option value="openai">gpt-4.1-mini</option><option value="ollama">ollama (local)</option></select></label>
+    <label>LLM provider <select name="provider" hx-get="/ui/models" hx-target="#model-select" hx-swap="innerHTML" hx-trigger="load, change"><option value="deepseek">DeepSeek</option><option value="openai">OpenAI</option><option value="ollama">Ollama (local)</option></select></label>
+    <label>Model <select name="model" id="model-select"><option value="">loading...</option></select></label>
     <label>Profile <select name="stats_level"><option value="none">none: schema only</option><option value="counts" selected>counts: counts only (external LLM)</option><option value="values">values: also top values (in-house LLM)</option></select></label>
     <label>Business domain hint <input name="domain" placeholder="optional, e.g. P&amp;C insurance"></label>
   </div>

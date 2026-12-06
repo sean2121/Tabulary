@@ -105,7 +105,8 @@ ONTOP_HOME=/path/to/ontop-cli uvicorn server.app:app --port 8000
 | `DEMO_DB_HOST` / `DEMO_DB_PORT` | `localhost` / `5433` | where the demo Postgres is reachable |
 | `DEMO_DB_PASSWORD` | `tabulary` | password of the demo Postgres |
 | `TABULARY_PW_*` (any name) | | passwords of your own databases; a saved connection stores the variable name, `.env` the value |
-| `DEEPSEEK_API_KEY`, `OPENAI_API_KEY`, `OLLAMA_BASE_URL`, `OLLAMA_MODEL` | | LLM providers |
+| `DEEPSEEK_API_KEY`, `OPENAI_API_KEY`, `OLLAMA_BASE_URL` | | LLM providers |
+| `OPENAI_MODEL`, `DEEPSEEK_MODEL`, `OLLAMA_MODEL` | `gpt-4.1-mini`, `deepseek-chat`, `mistral:latest` | default model; the UI lists the provider's models and lets you pick |
 
 ## Serve the result to an LLM (MCP)
 
