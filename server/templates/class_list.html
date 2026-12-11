@@ -1,4 +1,5 @@
 <aside id="classlist"{% if oob %} hx-swap-oob="true"{% endif %}>
+  <a class="cl-item cl-graph {{ 'on' if graph else '' }}" href="#" hx-get="/ui/drafts/{{ d.id }}/panel?view=graph" hx-target="#panel" hx-swap="outerHTML"><span>Relations map</span></a>
   <div class="cl-head">Classes</div>
   {% for x in classes %}
   {% if loop.first or (x.referenced and not loop.previtem.referenced) %}{% if x.referenced %}<div class="cl-sep">Referenced (outside the extract)</div>{% endif %}{% endif %}
@@ -7,5 +8,9 @@
     <span>{{ x.class_name }}</span>
     {% if x.review %}<span class="badge">{{ x.review }}</span>{% else %}<span class="ok">✓</span>{% endif %}
   </a>
+  {% for sc in x.subclasses %}
+  <a class="cl-item cl-sub {{ 'pending' if sc.status == 'review' else '' }}" href="#" title="Subclass of {{ x.class_name }}{{ ' (proposed, not yet approved)' if sc.status == 'review' else '' }}"
+     hx-get="/ui/drafts/{{ d.id }}/panel?table={{ x.table }}&status={{ status }}" hx-target="#panel" hx-swap="outerHTML"><span>{{ sc.name }}</span></a>
+  {% endfor %}
   {% endfor %}
 </aside>

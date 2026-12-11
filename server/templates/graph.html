@@ -1,0 +1,172 @@
+<div class="detail graphwrap">
+  <div class="detail-head">
+    <div><span class="title">Relations</span><span class="muted">{{ graph.nodes|selectattr('kind', 'equalto', 'class')|list|length }} classes · {{ graph.edges|selectattr('kind', 'equalto', 'rel')|list|length }} relations</span></div>
+    <div class="gtools">
+      <label>Focus <select id="g-focus"><option value="">All classes</option>{% for n in graph.nodes|selectattr('kind', 'equalto', 'class')|sort(attribute='name') %}<option value="{{ n.id }}">{{ n.name }}</option>{% endfor %}</select></label>
+      <label><input type="checkbox" id="g-subs"> Subclasses</label>
+      <button type="button" class="btn" id="g-fit">Fit</button>
+    </div>
+  </div>
+  {% if graph.nodes %}
+  <div class="glegend">
+    <span><svg width="34" height="10"><line x1="1" y1="5" x2="33" y2="5" class="g-edge"/></svg>relation</span>
+    <span><svg width="34" height="10"><line x1="1" y1="5" x2="33" y2="5" class="g-edge pending"/></svg>needs review</span>
+    <span><svg width="34" height="10"><line x1="1" y1="5" x2="33" y2="5" class="g-edge sub"/></svg>subclass of</span>
+    <span class="muted" id="g-hint"></span>
+  </div>
+  <svg id="graph" role="img" aria-label="Classes and the relations between them"></svg>
+  <script type="application/json" id="graph-data">{{ graph|tojson }}</script>
+  <script>
+  (function () {
+    const data = JSON.parse(document.getElementById('graph-data').textContent);
+    const svg = document.getElementById('graph'), NS = 'http://www.w3.org/2000/svg';
+    const focusSel = document.getElementById('g-focus'), subsBox = document.getElementById('g-subs'), hint = document.getElementById('g-hint');
+    const el = (tag, attrs, parent) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); (parent || svg).appendChild(e); return e; };
+    const LARGE = 14;  // above this many boxes the picture is read by hovering and focusing, not all at once
+    const classCount = data.nodes.filter(n => n.kind === 'class').length;
+    subsBox.checked = data.nodes.length <= LARGE;
+    let vb = { x: 0, y: 0, w: 900, h: 600 }, nodes = [], edges = [], byId = {};
+    const setVB = () => svg.setAttribute('viewBox', `${vb.x} ${vb.y} ${vb.w} ${vb.h}`);
+    const pt = ev => new DOMPoint(ev.clientX, ev.clientY).matrixTransform(svg.getScreenCTM().inverse());
+
+    function selection() {
+      let ns = data.nodes.filter(n => n.kind === 'class' || subsBox.checked);
+      let ids = new Set(ns.map(n => n.id));
+      let es = data.edges.filter(e => ids.has(e.from) && ids.has(e.to) && e.from !== e.to);
+      const f = focusSel.value;
+      if (f && ids.has(f)) {  // the focused class, what it relates to, and its subclasses
+        const keep = new Set([f]);
+        es.forEach(e => { if (e.from === f) keep.add(e.to); if (e.to === f) keep.add(e.from); });
+        ns = ns.filter(n => keep.has(n.id)); es = es.filter(e => keep.has(e.from) && keep.has(e.to) && (e.from === f || e.to === f || e.kind === 'sub'));
+      }
+      return [ns, es];
+    }
+
+    function layout() {
+      const iters = nodes.length > 60 ? 260 : 600;
+      for (let it = 0; it < iters; it++) {
+        const t = 1 - it / iters;
+        nodes.forEach(n => { n.fx = -n.x * 0.012; n.fy = -n.y * 0.02; });
+        for (let i = 0; i < nodes.length; i++) for (let j = i + 1; j < nodes.length; j++) {
+          const a = nodes[i], b = nodes[j]; let dx = b.x - a.x, dy = (b.y - a.y) * 1.5; const d2 = Math.max(dx * dx + dy * dy, 60);
+          const f = 110000 / d2, d = Math.sqrt(d2); dx /= d; dy /= d;
+          a.fx -= dx * f; a.fy -= dy * f; b.fx += dx * f; b.fy += dy * f;
+        }
+        edges.forEach(e => { const a = byId[e.from], b = byId[e.to]; const dx = b.x - a.x, dy = b.y - a.y, d = Math.max(Math.hypot(dx, dy), 1);
+          const f = (d - (e.kind === 'sub' ? 110 : 300)) * (e.kind === 'sub' ? 0.3 : 0.045);
+          a.fx += dx / d * f; a.fy += dy / d * f; b.fx -= dx / d * f; b.fy -= dy / d * f; });
+        /* keep classes off relations they are not part of, so a line never runs through an unrelated box */
+        if (it > iters * 0.2) edges.forEach(e => { const a = byId[e.from], b = byId[e.to], ex = b.x - a.x, ey = b.y - a.y, len2 = ex * ex + ey * ey || 1;
+          nodes.forEach(n => { if (n === a || n === b) return; const u = ((n.x - a.x) * ex + (n.y - a.y) * ey) / len2; if (u < 0.08 || u > 0.92) return;
+            const px = a.x + u * ex, py = a.y + u * ey; let dx = n.x - px, dy = n.y - py; const d = Math.hypot(dx, dy) || 1, need = n.w * 0.3 + n.h / 2 + 34;
+            if (d < need) { const f = (need - d) * 0.5; if (d < 2) { dx = -ey; dy = ex; } const m = Math.hypot(dx, dy) || 1;
+              n.fx += dx / m * f; n.fy += dy / m * f; a.fx -= dx / m * f / 2; a.fy -= dy / m * f / 2; b.fx -= dx / m * f / 2; b.fy -= dy / m * f / 2; } }); });
+        nodes.forEach(n => { const m = Math.hypot(n.fx, n.fy) || 1, s = Math.min(m, 38 * t + 1); n.x += n.fx / m * s; n.y += n.fy / m * s; });
+      }
+      for (let it = 0; it < 60; it++) for (let i = 0; i < nodes.length; i++) for (let j = i + 1; j < nodes.length; j++) {
+        const a = nodes[i], b = nodes[j], ox = (a.w + b.w) / 2 + 26 - Math.abs(b.x - a.x), oy = (a.h + b.h) / 2 + 22 - Math.abs(b.y - a.y);
+        if (ox > 0 && oy > 0) { if (ox < oy) { const s = Math.sign(b.x - a.x) || 1; a.x -= s * ox / 2; b.x += s * ox / 2; } else { const s = Math.sign(b.y - a.y) || 1; a.y -= s * oy / 2; b.y += s * oy / 2; } }
+      }
+    }
+
+    /* where the line from a box centre towards (tx, ty) leaves the box */
+    const edgePoint = (n, tx, ty) => { const dx = tx - n.x, dy = ty - n.y; if (!dx && !dy) return [n.x, n.y];
+      const s = Math.min((n.w / 2 + 3) / Math.abs(dx || 1e-9), (n.h / 2 + 3) / Math.abs(dy || 1e-9)); return [n.x + dx * s, n.y + dy * s]; };
+    function draw() {
+      edges.forEach(e => { const a = byId[e.from], b = byId[e.to]; const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2, dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy) || 1;
+        const cx = mx - dy / d * e.bend, cy = my + dx / d * e.bend, [x1, y1] = edgePoint(a, cx, cy), [x2, y2] = edgePoint(b, cx, cy);
+        e.path.setAttribute('d', `M${x1} ${y1} Q${cx} ${cy} ${x2} ${y2}`); e.hit.setAttribute('d', e.path.getAttribute('d'));
+        if (e.text) { e.text.setAttribute('x', (x1 + 2 * cx + x2) / 4); e.text.setAttribute('y', (y1 + 2 * cy + y2) / 4 + 4); } });
+      nodes.forEach(n => n.g.setAttribute('transform', `translate(${n.x},${n.y})`));
+    }
+    function fit() {
+      if (!nodes.length) return;
+      const x0 = Math.min(...nodes.map(n => n.x - n.w / 2)) - 60, x1 = Math.max(...nodes.map(n => n.x + n.w / 2)) + 60, y0 = Math.min(...nodes.map(n => n.y - n.h / 2)) - 40, y1 = Math.max(...nodes.map(n => n.y + n.h / 2)) + 40;
+      const w = Math.max(x1 - x0, 900), h = Math.max(y1 - y0, 420);  // a small graph is not blown up to fill the frame
+      vb = { x: x0 - (w - (x1 - x0)) / 2, y: y0 - (h - (y1 - y0)) / 2, w, h }; setVB();
+    }
+    function highlight(n) {
+      svg.classList.toggle('hovering', !!n);
+      const near = new Set(n ? [n.id] : []);
+      edges.forEach(e => { const on = !!n && (e.from === n.id || e.to === n.id); if (on) { near.add(e.from); near.add(e.to); } e.path.classList.toggle('hl', on); if (e.text) e.text.classList.toggle('hl', on); });
+      nodes.forEach(m => m.g.classList.toggle('hl', near.has(m.id)));
+    }
+
+    function render() {
+      svg.replaceChildren();
+      const [ns, es] = selection();
+      nodes = ns.map((n, i) => ({ ...n, w: Math.max(84, n.name.length * (n.kind === 'class' ? 8.2 : 7.2) + 30), h: n.kind === 'class' ? 40 : 28,
+        x: Math.cos(i * 2.399) * (120 + 34 * Math.sqrt(i)), y: Math.sin(i * 2.399) * (120 + 34 * Math.sqrt(i)) }));
+      byId = Object.fromEntries(nodes.map(n => [n.id, n]));
+      edges = es.map(e => ({ ...e }));
+      /* parallel edges between the same two classes fan out instead of overlapping */
+      const groups = {};
+      edges.forEach(e => { const k = [e.from, e.to].sort().join('|'); (groups[k] = groups[k] || []).push(e); });
+      Object.values(groups).forEach(g => g.forEach((e, i) => { e.bend = (i - (g.length - 1) / 2) * 46 * (e.from < e.to ? 1 : -1); }));
+      layout();
+      const large = nodes.length > LARGE;
+      svg.classList.toggle('large', large);
+      hint.textContent = (large ? 'hover a class to see its relations · ' : '') + 'scroll to zoom · drag a class or a line to arrange · click a class to open it';
+
+      const defs = el('defs', {});
+      const marker = (id, cls) => { const m = el('marker', { id, viewBox: '0 0 12 12', refX: 11, refY: 6, markerWidth: 9, markerHeight: 9, orient: 'auto-start-reverse' }, defs); el('path', { d: 'M1 1.5 L11 6 L1 10.5 z', class: cls }, m); };
+      marker('g-arrow', 'g-head'); marker('g-arrow-p', 'g-head pending'); marker('g-tri', 'g-head sub');
+      const gE = el('g', {}), gL = el('g', { 'pointer-events': 'none' }), gN = el('g', {});  /* class names win over relation labels where they meet */
+      edges.forEach(e => {
+        const pending = e.status === 'review' || e.status === 'pruned';
+        e.path = el('path', { class: 'g-edge' + (e.kind === 'sub' ? ' sub' : '') + (pending ? ' pending' : ''), 'marker-end': `url(#${e.kind === 'sub' ? 'g-tri' : pending ? 'g-arrow-p' : 'g-arrow'})` }, gE);
+        if (e.label) { e.text = el('text', { class: 'g-label' + (pending ? ' pending' : '') }, gL); e.text.textContent = e.label; }
+        /* a wide invisible copy of the line to grab: dragging it bends the line, double-click puts it back */
+        e.hit = el('path', { class: 'g-hit' }, gE);
+        const home = e.bend; let grab = false;
+        e.hit.addEventListener('pointerdown', ev => { ev.stopPropagation(); grab = true; e.hit.setPointerCapture(ev.pointerId); });
+        e.hit.addEventListener('pointermove', ev => { if (!grab) return; const a = byId[e.from], b = byId[e.to], q = pt(ev), dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy) || 1;
+          const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2, ux = -dy / d, uy = dx / d, want = (q.x - mx) * ux + (q.y - my) * uy;
+          /* the middle of the curve should sit under the pointer; the ends slide along the boxes as the curve bends, so solve in a few rounds */
+          for (let k = 0; k < 5; k++) { const cx = mx + ux * e.bend, cy = my + uy * e.bend, [x1, y1] = edgePoint(a, cx, cy), [x2, y2] = edgePoint(b, cx, cy);
+            e.bend = (4 * want - ((x1 - mx) * ux + (y1 - my) * uy) - ((x2 - mx) * ux + (y2 - my) * uy)) / 2; }
+          draw(); });
+        e.hit.addEventListener('pointerup', () => { grab = false; });
+        e.hit.addEventListener('dblclick', () => { e.bend = home; draw(); });
+        const lit = on => { if (grab) return; e.path.classList.toggle('hl', on); if (e.text) e.text.classList.toggle('hl', on); };
+        e.hit.addEventListener('pointerenter', () => lit(true)); e.hit.addEventListener('pointerleave', () => lit(false));
+      });
+      nodes.forEach(n => {
+        n.g = el('g', { class: 'g-node ' + n.kind + (n.pending ? ' pending' : '') + (n.id === focusSel.value ? ' focus' : ''), tabindex: 0 }, gN);
+        el('rect', { x: -n.w / 2, y: -n.h / 2, width: n.w, height: n.h, rx: n.kind === 'class' ? 8 : 14 }, n.g);
+        const t = el('text', { y: n.sub ? -3 : 1 }, n.g); t.textContent = n.name;
+        if (n.sub) { const s = el('text', { class: 'g-sub', y: 12 }, n.g); s.textContent = n.sub; }
+        if (n.review) { el('circle', { class: 'g-badge', cx: n.w / 2 - 2, cy: -n.h / 2 + 2, r: 9 }, n.g); const b = el('text', { class: 'g-badge-t', x: n.w / 2 - 2, y: -n.h / 2 + 3 }, n.g); b.textContent = n.review; }
+        el('title', {}, n.g).textContent = n.title || n.name;
+        let start = null, moved = false;
+        n.g.addEventListener('pointerdown', ev => { ev.stopPropagation(); const p = pt(ev); start = { x: p.x, y: p.y, nx: n.x, ny: n.y }; moved = false; n.g.setPointerCapture(ev.pointerId); });
+        n.g.addEventListener('pointermove', ev => { if (!start) return; const p = pt(ev), dx = p.x - start.x, dy = p.y - start.y;
+          if (Math.abs(dx) + Math.abs(dy) > 4 * vb.w / svg.clientWidth) moved = true; if (moved) { n.x = start.nx + dx; n.y = start.ny + dy; draw(); } });
+        const open = () => { if (n.table) htmx.ajax('GET', `/ui/drafts/${data.draft}/panel?table=${encodeURIComponent(n.table)}&status=all`, { target: '#panel', swap: 'outerHTML' }); };
+        n.g.addEventListener('pointerup', () => { const wasDrag = moved; start = null; if (!wasDrag) open(); });
+        n.g.addEventListener('keydown', ev => { if (ev.key === 'Enter') open(); });
+        n.g.addEventListener('pointerenter', () => { if (!start) highlight(n); });
+        n.g.addEventListener('pointerleave', () => { if (!start) highlight(null); });
+        n.g.addEventListener('focus', () => highlight(n)); n.g.addEventListener('blur', () => highlight(null));
+      });
+      draw(); fit();
+    }
+
+    /* zoom around the pointer, pan by dragging the background */
+    svg.addEventListener('wheel', ev => { ev.preventDefault(); const p = pt(ev), k = Math.min(Math.max(Math.exp(ev.deltaY * 0.0015), 0.5), 2), w = Math.min(Math.max(vb.w * k, 260), 12000);
+      const r = w / vb.w; vb = { x: p.x - (p.x - vb.x) * r, y: p.y - (p.y - vb.y) * r, w, h: vb.h * r }; setVB(); }, { passive: false });
+    let pan = null;
+    svg.addEventListener('pointerdown', ev => { pan = { x: ev.clientX, y: ev.clientY, vx: vb.x, vy: vb.y, k: svg.getScreenCTM().a }; svg.setPointerCapture(ev.pointerId); svg.classList.add('panning'); });
+    svg.addEventListener('pointermove', ev => { if (!pan) return; vb.x = pan.vx - (ev.clientX - pan.x) / pan.k; vb.y = pan.vy - (ev.clientY - pan.y) / pan.k; setVB(); });
+    const endPan = () => { pan = null; svg.classList.remove('panning'); };
+    svg.addEventListener('pointerup', endPan); svg.addEventListener('pointercancel', endPan);
+    focusSel.addEventListener('change', render); subsBox.addEventListener('change', render); document.getElementById('g-fit').addEventListener('click', fit);
+    const want = new URLSearchParams(location.search).get('focus');  // lets a link open the map on one class
+    if (want && data.nodes.some(n => n.id === want)) focusSel.value = want;
+    render();
+  })();
+  </script>
+  {% else %}
+  <p class="empty">No classes in this draft.</p>
+  {% endif %}
+</div>

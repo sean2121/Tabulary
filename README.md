@@ -38,6 +38,8 @@ flowchart LR
 ```
 
 1. **Scan** – reads tables, columns, keys and (optionally) column profiles from PostgreSQL (`scan/extract_pg.py`).
+   Where the database declares no foreign key, it looks for one in the data: a column whose every value exists in
+   another table's primary key becomes a proposed relation.
 2. **Bootstrap** – Ontop turns every table, column and foreign key into a mechanical "direct mapping".
 3. **Draft** – an LLM prunes and names the result: business names, labels, descriptions, relations,
    value-dependent subclasses (`dm_proto/dm_proto.py`).
@@ -52,10 +54,25 @@ flowchart LR
    (see below).
 
 Structure that comes from the database (tables, columns, foreign-key relations) is exported unless
-rejected; unreviewed terms carry `tabulary:reviewStatus "unreviewed"`. Structure the LLM adds (value
-subclasses, superclasses) is exported only after approval.
+rejected; unreviewed terms carry `tabulary:reviewStatus "unreviewed"`. Structure that is not in the database
+(value subclasses, superclasses, relations inferred from the data, metrics) is exported only after approval.
 
 `stats_level` sets what the LLM sees: schema only, column statistics, or sample values.
+
+### Metrics
+
+A class says what a word means; a metric fixes how a number is computed. A steward adds one under a class, by
+typing it or by asking the LLM ("gross margin % = (net sales - cost) / net sales"):
+
+```
+grossMarginPct  "Gross Margin %"  over Sale
+(SUM(net_sales_amount) - SUM(cost_amount)) / NULLIF(SUM(net_sales_amount), 0)
+```
+
+The expression is one SQL aggregate over the table of the class. It is run against the database before it is
+saved, listed with its formula in `describe_schema`, and written to the OWL file as an annotated
+`tabulary:Metric`. The client adds the slicing (per store, per month); the formula stays as approved. A metric
+that needs columns of several tables is not supported yet.
 
 ## How it compares
 

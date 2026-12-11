@@ -59,7 +59,7 @@ def load_catalog(path: Path) -> tuple[list[dict], dict]:
         tables.append({
             "name": t["name"], "pk": sorted(t["pk"]),
             "columns": [{"name": c["name"], "type": c["type"], "pk": c["pk"], "fk": c["fk"], "nullable": c["nullable"]} for c in t["columns"]],
-            "fks": [{"columns": fk["columns"], "ref_table": fk["ref_table"], "ref_columns": fk["ref_columns"]} for fk in t["fks"]],
+            "fks": [{"columns": fk["columns"], "ref_table": fk["ref_table"], "ref_columns": fk["ref_columns"], **({"inferred": fk["inferred"]} if fk.get("inferred") else {})} for fk in t["fks"]],
         })
         stats[t["name"].upper()] = {"rows": t.get("rows", 0), "columns": {c["name"].upper(): c["stats"] for c in t["columns"] if c.get("stats")}}
     derive_structure(tables)
@@ -153,6 +153,8 @@ Rules:
 - VALUE-DEPENDENT SUBCLASSES: when a low-cardinality code/type/role column decides WHAT the row is (a party-role code
   PH/AG, a type code), propose one subclass per value in "subclasses_by_value" (class_name, the column and the value that
   selects it). Only do this when the column profile shows the actual values; otherwise leave the list empty.
+  Do NOT do it for a status or lifecycle column (open/closed, planned/in transit/delivered, active/inactive, healthy/at
+  risk): a row moves between those values over time, so they are a state of the thing, not a kind of thing.
 - description: one sentence in plain business English a data steward would accept. label: short human label.
 - confidence: 0.0-1.0 how sure you are about the structural decision (kind / keep), not about the wording.
 
@@ -191,7 +193,9 @@ def propose(table: dict, all_tables: list[str], domain: str | None, extra_fact: 
         f"  - {c['name']} {c['type']}{' PK' if c['pk'] else ''}{' FK' if c['fk'] else ''}{' NOT NULL' if not c['nullable'] else ''}" + col_profile(tstats, c["name"], level)
         for c in table["columns"]
     )
-    fks = "\n".join(f"  - ({', '.join(fk['columns'])}) -> {fk['ref_table']}({', '.join(fk['ref_columns'])})" for fk in table["fks"]) or "  (none)"
+    fks = "\n".join(f"  - ({', '.join(fk['columns'])}) -> {fk['ref_table']}({', '.join(fk['ref_columns'])})"
+                    + ("  [not declared in the database; inferred because every value exists in the referenced key: treat as a foreign key]" if fk.get("inferred") else "")
+                    for fk in table["fks"]) or "  (none)"
     facts = []
     if table["parent"]:
         facts.append(f"SUBTYPE of {table['parent']} (primary key is a foreign key to it)")
@@ -212,6 +216,96 @@ def propose(table: dict, all_tables: list[str], domain: str | None, extra_fact: 
     return llm_json(SYSTEM, "\n".join(user))
 
 
+# ──────────────────────────────── C2. Relation names ────────────────────────────────
+
+RELATIONS = """You name the relations (OWL object properties) of a business ontology drafted from a database. The classes
+are already named. Each relation goes from a SUBJECT class to an OBJECT class through a column of the subject's table;
+the direction is fixed and you cannot swap it.
+
+For every relation, work in this order:
+1. reads_as: one plain sentence about a single row, "A <Subject> <verb phrase> a <Object>.", that a business person
+   would say and that is true. Write it BEFORE choosing the name.
+2. property_name: the verb phrase of that sentence in lowerCamelCase. label: the same words, lower case.
+3. description: one sentence saying what the link means in the business.
+
+Rules for the verb phrase:
+- Its grammatical subject is the SUBJECT class. Check the sentence literally. "A Sale is sold at a Location" is wrong
+  (products are sold, a sale takes place): "A Sale occurs at a Location" -> occursAt. "An Invoice bills a Customer" is
+  wrong (the company bills): "An Invoice is billed to a Customer" -> billedTo. "A Reading has a Sensor" is wrong
+  (a reading owns nothing): "A Reading is recorded by a Sensor" -> recordedBy.
+- When the natural sentence runs the other way ("A Store has Freezers"), keep the direction and turn the verb round:
+  "A Freezer is installed at a Store" -> installedAt. Never name a relation after the inverse sentence.
+- Prefer a specific verb (placedBy, shipsTo, suppliedBy, containsProduct, employedBy) to "has" or "relatedTo". Use
+  has<Role> only when ownership or a plain attribute-like link is really what is meant (hasSupplier, hasCategory).
+- A name that ends in a preposition does not repeat the object class (occursAt, not occursAtLocation; shipsTo, not
+  shipsToLocation). A name built on a verb with a direct object names the role (containsProduct, hasSupplier).
+- The column name tells the role. Two relations from one subject to the same object MUST get different names taken
+  from their columns (from_location_id / to_store_id -> shipsFrom / shipsTo; billing_address_id / shipping_address_id
+  -> billedToAddress / shippedToAddress).
+- The same name on different subjects is fine only when the same sentence holds for both ("An Order is placed by a Customer",
+  "A Return is placed by a Customer"). Do not force one generic name (atLocation, hasProduct) onto relations whose
+  sentences differ: a sale occurs at a location, a freezer is installed at one, stock is held at one.
+- Passive and "is ..." phrases drop the leading "is": filedUnder, partOf, issuedBy (not isFiledUnder, isPartOf).
+- "relatesTo", "isFor", "concerns", "involves" and "appliesTo" say nothing about HOW the two are connected. Use one
+  only when you cannot say more; first ask what the subject does to, or is for, the object (an amount is paid under
+  a claim, a role is held by a party, a line is priced for a product) and name that.
+- Business English, abbreviations expanded, no table prefixes, no "Id"/"Key" in the name.
+
+Output raw JSON only, one entry per relation, same ids:
+{"relations": [{"id": 1, "reads_as": "...", "property_name": "...", "label": "...", "description": "..."}]}"""
+
+
+def name_relations(model: dict, domain: str | None = None, log=print, batch: int = 40) -> None:
+    """Second look at every object property, now that the classes have names: the per-table call names a relation
+    without knowing what the other class is called and without reading the result as a sentence, which gives names
+    like Sale soldAt Location. Each relation keeps its old name when the answer is unusable or would clash."""
+    cls, props = model["classes"], model["objprops"]
+    if not props:
+        return
+    a = lambda n: ("An " if n[:1].upper() in "AEIOU" else "A ") + n  # noqa: E731
+    answers: dict[int, dict] = {}
+    for start in range(0, len(props), batch):
+        lines, used = [], {}
+        for i, p in list(enumerate(props))[start:start + batch]:
+            d, r = cls[p["domain_t"]], cls[p["range_t"]]
+            used[p["domain_t"]], used[p["range_t"]] = d, r
+            via = (f"join table {p['table'].lower()}" if p["join"] else f"column {p['table'].lower()}.{', '.join(c.lower() for c in p['cols'])}")
+            lines.append(f"  {i + 1}. {d['name']} -> {r['name']}   via {via}   (draft name: {p['name']})")
+        classes = "\n".join(f"  - {c['name']}: {c.get('comment') or ''}" for c in used.values())
+        out = llm_json(RELATIONS, (f"Domain: {domain}\n" if domain else "") + "Classes:\n" + classes + "\n\nRelations (subject -> object):\n" + "\n".join(lines))
+        for x in out.get("relations") or []:
+            try:
+                answers[int(x.get("id")) - 1] = x
+            except (TypeError, ValueError):
+                continue
+    new = [p["name"] for p in props]
+    for i, x in answers.items():
+        if 0 <= i < len(props) and re.match(r"^[a-z][A-Za-z0-9]*$", str(x.get("property_name") or "")):
+            new[i] = x["property_name"]
+    taken = {c["name"].lower() for c in cls.values()} | {p["name"].lower() for p in model["dtprops"]}
+    while True:  # a name must not be used twice within one class, nor collide with a class or a datatype property
+        bad = [i for i, p in enumerate(props) if new[i] != p["name"] and (new[i].lower() in taken or any(
+            j != i and q["domain_t"] == p["domain_t"] and new[j] == new[i] for j, q in enumerate(props)))]
+        if not bad:
+            break
+        for i in bad:
+            log(f"relation name {new[i]} refused for {props[i]['table'].lower()}.{','.join(props[i]['cols']).lower()}: already in use; kept {props[i]['name']}")
+            new[i] = props[i]["name"]
+            answers.pop(i, None)
+    changed = []
+    for i, p in enumerate(props):
+        x = answers.get(i)
+        if not x:
+            continue
+        if new[i] != p["name"]:
+            changed.append(f"{p['name']}->{new[i]}")
+        p["name"] = new[i]
+        p["label"], p["comment"] = x.get("label") or p["label"], x.get("description") or p["comment"]
+        if x.get("reads_as"):
+            p["reads_as"] = str(x["reads_as"]).strip()
+    log(f"relation names: {len(answers)}/{len(props)} reviewed, {len(changed)} renamed" + (": " + ", ".join(changed) if changed else ""))
+
+
 # ──────────────────────────────── C. Harmonize ────────────────────────────────
 
 HARMONIZE = """You review the vocabulary of a newly drafted business ontology for consistency. You receive every class and
@@ -219,14 +313,21 @@ property name with where it came from. Fix ONLY inconsistencies: same concept na
 named the same, inconsistent prefixes/suffixes (Id vs Identifier, Date vs Dt), wrong case style. Do not rename things
 that are already fine. One property name used from several tables with the SAME meaning (e.g. hasGeographicLocation on
 both Policy and PolicyAmount) is correct OWL (one property, several domains): never rename those, never add table
-prefixes to object properties. Rename a shared name only when the two usages mean genuinely different things.
-Output raw JSON: {"renames": [{"from": "...", "to": "...", "why": "..."}]}"""
+prefixes to object properties. Rename a shared name only when the two usages mean genuinely different things, and then
+give "origin" (the text after "from" of the one usage you rename) so the other usage keeps its name.
+Relations are NOT the same concept just because they point at the same class: shipsFrom and shipsTo (both Shipment to
+Location), soldAt (Sale to Location) and locatedAt (Unit to Location) are four different relations. Never merge
+relation names into one generic name such as atLocation or hasProduct, and never give two properties of one table the
+same name.
+Output raw JSON: {"renames": [{"from": "...", "to": "...", "origin": "<optional>", "why": "..."}]}"""
 
 
-def harmonize(vocab: list[tuple[str, str, str]]) -> dict[str, str]:
+def harmonize(vocab: list[tuple[str, str, str]]) -> list[dict]:
+    """Renames as [{"from", "to", "origin" (optional: only the usage that came from there)}]."""
     lines = [f"  - {kind} {name}  (from {origin})" for kind, name, origin in vocab]
     out = llm_json(HARMONIZE, "Vocabulary:\n" + "\n".join(lines))
-    return {r["from"]: r["to"] for r in out.get("renames", []) if r.get("from") and r.get("to") and r["from"] != r["to"]}
+    return [{"from": r["from"], "to": r["to"], "origin": (r.get("origin") or "").strip().lower() or None}
+            for r in out.get("renames", []) if r.get("from") and r.get("to") and r["from"] != r["to"]]
 
 
 SUPERCLASS = """You review a draft business ontology built bottom-up from a database. Some datatype properties are used by
@@ -346,7 +447,9 @@ def build_model(tables: list[dict], props: dict[str, dict], dm: dict[str, dict],
                 pruned.append(f"fk {t['name']}.{key} -> {fk['ref_table']} (LLM: none)")
                 continue
             objprops.append({"table": tu, "cols": [x.upper() for x in fk["columns"]], "name": f["property_name"], "label": f.get("label", ""),
-                             "comment": f.get("description", ""), "domain_t": tu, "range_t": ru, "join": None, "confidence": f.get("confidence")})
+                             "comment": f.get("description", ""), "domain_t": tu, "range_t": ru, "join": None, "confidence": f.get("confidence"),
+                             # no constraint in the database, so Ontop's bootstrap has no mapping for it: write_obda builds the IRI from the columns
+                             **({"manual": {"ref_cols": [x.upper() for x in fk["ref_columns"]]}, "inferred": {**fk["inferred"], "ref": f"{fk['ref_table']}.{', '.join(fk['ref_columns'])}"}} if fk.get("inferred") else {})})
         if kind == "join":
             jr = p.get("join_relation") or {}
             fks2 = t["fks"]
@@ -365,11 +468,41 @@ def build_model(tables: list[dict], props: dict[str, dict], dm: dict[str, dict],
     return {"classes": classes, "dtprops": dtprops, "objprops": objprops, "pruned": pruned, "ns": ns, "subtype_of": subtype_of}
 
 
-def apply_renames(model: dict, renames: dict[str, str]) -> None:
-    for c in model["classes"].values():
-        c["name"] = renames.get(c["name"], c["name"])
-    for p in model["dtprops"] + model["objprops"]:
-        p["name"] = renames.get(p["name"], p["name"])
+def prop_origin(p: dict) -> str:
+    """Where a property comes from, as shown to the harmonizer: table.column for attributes, table.columns -> target for relations."""
+    if "range_t" in p:
+        return f"{p['table'].lower()}.{','.join(c.lower() for c in p['cols'])} -> {p['range_t'].lower()}"
+    return f"{p['table'].lower()}.{p['col'].lower()}"
+
+
+def apply_renames(model: dict, renames: list[dict] | dict[str, str]) -> list[str]:
+    """Apply the harmonizer's renames and return the ones that were refused. A rename with an origin touches only
+    that usage. A rename is refused where it would give two properties of one class the same name: the mapping would
+    then send two columns to one property and the difference between them (ships from / ships to) would be lost."""
+    if isinstance(renames, dict):
+        renames = [{"from": a, "to": b, "origin": None} for a, b in renames.items()]
+
+    def target(name: str, origin: str) -> str:
+        r = next((r for r in renames if r["from"] == name and r.get("origin") == origin), None) or next((r for r in renames if r["from"] == name and not r.get("origin")), None)
+        return r["to"] if r else name
+
+    for tu, c in model["classes"].items():
+        c["name"] = target(c["name"], tu.lower())
+    props = model["dtprops"] + model["objprops"]
+    owner = lambda p: p.get("domain_t") or p["table"]  # noqa: E731
+    new = [target(p["name"], prop_origin(p)) for p in props]
+    refused = []
+    while True:  # every member of a clashing group goes back to its own name; repeat in case that uncovers another clash
+        seen = list(new)
+        back = [i for i, p in enumerate(props) if seen[i] != p["name"] and any(j != i and owner(q) == owner(p) and seen[j] == seen[i] for j, q in enumerate(props))]
+        if not back:
+            break
+        for i in back:
+            refused.append(f"{props[i]['name']}->{new[i]} ({prop_origin(props[i])})")
+            new[i] = props[i]["name"]
+    for p, n in zip(props, new):
+        p["name"] = n
+    return refused
 
 
 XSD_FALLBACK = "xsd:string"
@@ -410,6 +543,13 @@ def write_ttl(model: dict, path: Path) -> None:
         d, ds = dom_rng(ps, "domain_t")
         r, rs = dom_rng(ps, "range_t")
         L.append(f":{name} a owl:ObjectProperty ; rdfs:label {q(p['label'])} ; rdfs:comment {q(p['comment'])}" + (f" ; rdfs:domain :{d}" if d else "") + (f" ; rdfs:range :{r}" if r else "") + unrev(*ps) + " ." + (f"  # domains: {', '.join(ds)}; ranges: {', '.join(rs)}" if not (d and r) else ""))
+    if model.get("metrics"):  # named calculations: outside OWL semantics, so written as annotated individuals
+        L += ["", "tabulary:Metric a owl:Class ; rdfs:comment \"A named calculation over the rows of one class.\" .",
+              "tabulary:appliesTo a owl:AnnotationProperty ; rdfs:comment \"The class whose rows a metric aggregates.\" .",
+              "tabulary:sqlExpression a owl:AnnotationProperty ; rdfs:comment \"SQL aggregate expression over the table of that class.\" ."]
+        for m in model["metrics"]:
+            if m["table"] in cls:
+                L.append(f":{m['name']} a tabulary:Metric ; rdfs:label {q(m['label'])} ; rdfs:comment {q(m['comment'])} ; tabulary:appliesTo :{cls[m['table']]['name']} ; tabulary:sqlExpression {q(m['expression'])} .")
     path.write_text("\n".join(L) + "\n")
 
 
@@ -583,16 +723,30 @@ def run_pipeline(tables: list[dict], stats: dict, boot_obda: Path, level: str = 
         log(f"  {t['name']}: kind={out['table'].get('kind')} class={out['table'].get('class_name')} keep={sum(1 for c in out.get('columns', []) if c.get('keep'))}/{len(t['columns'])}"
             + (" subclasses=" + ",".join(f"{x.get('column')}={x.get('value')}:{x.get('class_name')}" for x in out.get("subclasses_by_value") or []) if out.get("subclasses_by_value") else ""))
     model = build_model(tables, props, dm, ns)
+    # A value subclass must select rows that exist. The LLM only sees values at level "values"; at other levels, or for
+    # a value that is not among the column's top values, the proposal is a guess (an empty class) and is dropped.
+    for k, c in list(model["classes"].items()):
+        if c.get("filter"):
+            col, val = c["filter"]
+            top = [str(v) for v, _ in (stats.get(c["parent"], {}).get("columns", {}).get(col, {}).get("top") or [])]
+            if level != "values" or val not in top:
+                del model["classes"][k]
+                model["pruned"].append(f"subclass {c['name']} ({col} = '{val}': value not seen in the data)")
+                log(f"dropped subclass {c['name']}: {col.lower()} = '{val}' was not seen in the data")
     renames = {}
     if do_harmonize:
         vocab = [("class", c["name"], tu.lower()) for tu, c in model["classes"].items() if not c.get("stub")]
-        vocab += [("datatype-property", p["name"], f"{p['table'].lower()}.{p['col'].lower()}") for p in model["dtprops"]]
-        vocab += [("object-property", p["name"], f"{p['table'].lower()} -> {p['range_t'].lower()}") for p in model["objprops"]]
-        renames = harmonize(vocab)
-        apply_renames(model, renames)
+        vocab += [("datatype-property", p["name"], prop_origin(p)) for p in model["dtprops"]]
+        # object properties are not harmonized here: they are named as sentences in name_relations, once the class names are final
+        rename_list = harmonize(vocab)
+        refused = apply_renames(model, rename_list)
+        renames = {r["from"] + (f" [{r['origin']}]" if r.get("origin") else ""): r["to"] for r in rename_list}
         if renames:
             log(f"harmonize: {len(renames)} renames: " + ", ".join(f"{a}->{b}" for a, b in renames.items()))
+        if refused:
+            log("harmonize: refused (would give two properties of one class the same name): " + ", ".join(refused))
     if do_harmonize:
+        name_relations(model, domain, log)
         propose_superclasses(model)
         if model["superclasses"]:
             log("superclasses: " + ", ".join(f"{sc['name']} <- {'/'.join(model['classes'][m]['name'] for m in sc['members'])}" for sc in model["superclasses"]))

@@ -14,6 +14,7 @@ Runs serially. Embeddings and LLM responses are cached by input hash.
 """
 from __future__ import annotations
 
+import threading
 import argparse
 import hashlib
 import json
@@ -53,6 +54,11 @@ def _provider_client(name: str) -> OpenAI:
     if cfg["env"] and not os.environ.get(cfg["env"]):
         raise RuntimeError(f"environment variable {cfg['env']} is not set (add it to .env and restart)")
     return OpenAI(api_key=os.environ[cfg["env"]] if cfg["env"] else "ollama", base_url=cfg["base_url"])
+
+
+# The provider is process-wide state. Jobs that run in threads of one server (two drafts started together, a draft and
+# a steward request) hold this lock from set_provider() to their last LLM call, or one would call the other's model.
+PROVIDER_LOCK = threading.RLock()
 
 
 def set_provider(spec: str) -> None:

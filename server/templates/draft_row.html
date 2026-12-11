@@ -1,26 +1,40 @@
-<tr id="i-{{ it.id }}" class="{{ it.kind }}">
-  <td><span class="kind">{{ {'class':'Class','subclass':'Subclass (by value)','superclass':'Superclass (proposed)','dtprop':'Datatype property','objprop':'Object property'}[it.kind] }}</span></td>
-  <td><code>{{ it.key|lower }}</code>{% if it.detail.where %}<br><small class="muted">WHERE {{ it.detail.where }}</small>{% endif %}</td>
-  <td>
-    <form id="f-{{ it.id }}" onsubmit="return false">
-      <input class="name" name="name" value="{{ it.decided_name or it.name }}" {% if it.status in ['approved','rejected'] %}readonly{% endif %}>
-      <input class="label" name="label" value="{{ it.decided_label if it.decided_label is not none else it.label }}" placeholder="Label" {% if it.status in ['approved','rejected'] %}readonly{% endif %}><br>
-      <input class="comment" name="comment" value="{{ it.decided_comment if it.decided_comment is not none else it.comment }}" placeholder="Description" {% if it.status in ['approved','rejected'] %}readonly{% endif %}>
-    </form>
+<tr id="i-{{ it.id }}" class="{{ it.kind }} row-{{ it.status }}">
+  <td class="dbside">
+    {% if it.kind == 'dtprop' %}<code title="{{ it.key|lower }}">{{ it.detail.column or it.key.split('.')[-1]|lower }}</code>
+    {% elif it.kind == 'objprop' %}<code title="{{ it.key|lower }}">{{ it.key.split('.', 1)[-1]|lower if not it.detail.join else it.key|lower }}</code>
+    {% elif it.kind == 'metric' %}<span class="muted" title="aggregates the rows of {{ it.table_name|lower }}">over {{ it.table_name|lower }}</span>
+    {% elif it.detail.where %}<code title="rows of {{ it.table_name|lower }} where this holds">{{ it.detail.where.split(' = ')[0]|lower }} = {{ it.detail.where.split(' = ', 1)[1] }}</code>
+    {% else %}<code>{{ it.key|lower }}</code>{% endif %}
   </td>
-  <td>{{ '%.2f'|format(it.confidence) if it.confidence is not none else '-' }}</td>
-  <td class="muted"><small>
-    {% if it.detail.parent %}Parent: {{ it.detail.parent }}<br>{% endif %}
-    {% if it.detail.members %}Over: {{ it.detail.members|join(', ') }}<br>Shared: {{ it.detail.properties|join(', ') }}<br>{% endif %}
-    {% if it.detail.domain %}{{ it.detail.domain }} → {{ it.detail.range }}{% if it.detail.join %} (join table){% endif %}<br>{% endif %}
-    {% if it.detail.xsd %}{{ it.detail.xsd }}<br>{% endif %}
-    {% if it.detail.pruned_because %}{{ it.detail.pruned_because }}{% endif %}
-    {% if it.detail.technical %}<span class="tech">technical</span> {{ it.detail.technical }}{% endif %}
-    {% if it.detail.kind and it.kind == 'class' %}{{ it.detail.kind }}{% endif %}
-  </small></td>
-  <td class="st-{{ it.status }}">{{ it.status }}</td>
+  <td class="type">
+    {% if it.kind == 'dtprop' %}<span class="ty" title="{% if it.col and it.col.type %}{{ it.col.type }} → {% endif %}{{ it.detail.xsd }}">{{ (it.detail.xsd or '').split(':')[-1] }}</span>{% if it.col and it.col.pk %}<span class="ty key" title="primary key">PK</span>{% endif %}{% if it.col and it.col.fk %}<span class="ty key" title="{{ 'foreign key inferred from the data (not declared in the database)' if it.col.fk_inferred else 'foreign key' }}">FK{{ '?' if it.col.fk_inferred else '' }}</span>{% endif %}
+    {% elif it.kind == 'objprop' %}<span class="ty rel" title="{{ it.detail.domain }} → {{ it.detail.range }}{% if it.detail.join %} (through a join table){% endif %}">→ {{ it.detail.range }}</span>
+    {% elif it.kind == 'metric' %}{% if it.detail.sample %}<span class="ty" title="value over all rows of the table when the expression was last checked">= {{ it.detail.sample }}</span>{% endif %}
+    {% elif it.kind == 'subclass' %}<span class="ty rel" title="subclass of {{ it.detail.parent }}">⊂ {{ it.detail.parent }}</span>
+    {% elif it.kind == 'superclass' %}<span class="ty rel">superclass</span>
+    {% elif it.detail.parent %}<span class="ty rel" title="subclass of {{ it.detail.parent }}">⊂ {{ it.detail.parent }}</span>
+    {% elif it.detail.kind %}<span class="ty">{{ it.detail.kind }}</span>{% endif %}
+  </td>
+  <td>
+    <form id="f-{{ it.id }}" class="nld" onsubmit="return false">
+      <input class="name" name="name" placeholder="Name" value="{{ it.decided_name or it.name }}" {% if it.status in ['approved','rejected'] %}readonly{% endif %}>
+      <input class="label" name="label" value="{{ it.decided_label if it.decided_label is not none else it.label }}" placeholder="Label" {% if it.status in ['approved','rejected'] %}readonly{% endif %}>
+      <textarea class="comment" name="comment" rows="1" placeholder="Description" {% if it.status in ['approved','rejected'] %}readonly{% endif %}>{{ it.decided_comment if it.decided_comment is not none else it.comment }}</textarea>
+      {% if it.kind == 'metric' %}<input class="expr" name="expression" value="{{ it.detail.expression }}" spellcheck="false" title="SQL aggregate expression over {{ it.table_name|lower }}; checked against the database when you approve" {% if it.status in ['approved','rejected'] %}readonly{% endif %}>{% endif %}
+    </form>
+    {% set reads = it.detail.reads_as if it.detail.reads_as and (not it.decided_name or it.decided_name == it.name) else none %}
+    {% if it.detail.members or it.detail.pruned_because or it.detail.technical or it.detail.inferred or it.detail.checked or reads %}<div class="note">
+      {% if reads %}<span class="reads">“{{ reads }}”</span>{% if it.detail.inferred %}<br>{% endif %}{% endif %}
+      {% if it.detail.checked %}<span class="tech">added by hand</span> {{ it.detail.on }} · {{ it.detail.checked }}{% endif %}
+      {% if it.detail.inferred %}<span class="tech">inferred</span> {{ it.detail.inferred }}{% endif %}
+      {% if it.detail.members %}Over: {{ it.detail.members|join(', ') }} · Shared: {{ it.detail.properties|join(', ') }}{% endif %}
+      {% if it.detail.pruned_because %}{{ it.detail.pruned_because }}{% endif %}
+      {% if it.detail.technical %}<span class="tech">technical</span> {{ it.detail.technical }}{% endif %}
+    </div>{% endif %}
+  </td>
+  <td class="stat"><span class="st st-{{ it.status }}" title="LLM confidence {{ '%.2f'|format(it.confidence) if it.confidence is not none else 'not given' }}">{{ it.status }}</span>{% if it.confidence is not none and it.confidence < 0.9 %}<br><small class="muted" title="LLM confidence">conf {{ '%.2f'|format(it.confidence) }}</small>{% endif %}</td>
   <td class="acts">
-    <button type="button" class="ib ask" title="Ask the LLM about this row" hx-get="/ui/drafts/{{ it.draft_id }}/ask?table={{ it.table_name }}&item={{ it.id }}" hx-target="#askbox" hx-swap="outerHTML" onclick="document.getElementById('askbox').scrollIntoView({block:'nearest'})">💬</button>
+    <button type="button" class="ib ask" title="Ask the LLM about this row" hx-get="/ui/drafts/{{ it.draft_id }}/ask?table={{ it.table_name }}&item={{ it.id }}" hx-target="#askbox" hx-swap="outerHTML" onclick="document.getElementById('askbox').scrollIntoView({block:'nearest'})"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z"/></svg></button>
     {% if it.status in ['approved','rejected'] %}
     <button type="button" class="ib undo" hx-post="/ui/draft-items/{{ it.id }}/decision" hx-include="#f-{{ it.id }}, #ctx" hx-target="#i-{{ it.id }}" hx-swap="outerHTML" hx-vals='{% raw %}{"decision": "reset"}{% endraw %}' title="Undo">↶</button>
     {% else %}

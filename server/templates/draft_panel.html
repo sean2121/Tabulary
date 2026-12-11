@@ -1,7 +1,20 @@
 <section id="panel">
 {% if d %}
-<h2 style="font-size:1.1rem">Draft {{ d.id[:8] }} <small class="muted">{{ d.provider }} / profile={{ d.stats_level }}{% if d.domain %} / {{ d.domain }}{% endif %}</small>
-{% if d.status == 'done' %}<button type="button" class="cl-toggle outline secondary" onclick="document.body.classList.toggle('cl-hidden')">Classes</button><span class="exports"><a href="/api/drafts/{{ d.id }}/v1.ttl" target="_blank">v1.ttl</a> <a href="/api/drafts/{{ d.id }}/v1.obda" target="_blank">v1.obda</a></span>{% endif %}</h2>
+{% set total = classes|sum(attribute='total') %}{% set todo = classes|sum(attribute='review') %}
+<div class="dhdr">
+  <div>
+    <div class="eyebrow">Draft <b>{{ d.id[:8] }}</b> · {{ d.provider }} · profile {{ d.stats_level }}{% if d.domain %} · {{ d.domain }}{% endif %} · {{ (d.created_at or '')[:10] }}</div>
+    <h2>{{ (d.conninfo or 'Draft').rsplit(' (', 1)[0] }}<small class="muted">{{ d.schema_name }}</small></h2>
+  </div>
+  {% if d.status == 'done' %}
+  <div class="dhdr-right">
+    {% if total %}<div class="prog {{ 'done' if not todo }}">{% if todo %}<b>{{ todo }}</b> of {{ total }} terms need review{% else %}<b>All {{ total }} terms reviewed</b>{% endif %}
+      <div class="bar"><i style="width:{{ ((total - todo) * 100 / total)|round|int }}%"></i></div></div>{% endif %}
+    <a class="btn" href="/api/drafts/{{ d.id }}/v1.ttl" target="_blank" title="OWL ontology (Turtle)">↓ OWL</a>
+    <a class="btn" href="/api/drafts/{{ d.id }}/v1.obda" target="_blank" title="Ontop mapping">↓ Mapping</a>
+  </div>
+  {% endif %}
+</div>
 {% if d.status == 'running' %}
 <div hx-get="/ui/drafts/{{ d.id }}/panel" hx-trigger="every 2s" hx-target="#panel" hx-swap="outerHTML">
   <p>{{ d.step or 'starting' }}</p>
@@ -16,22 +29,68 @@
 {% else %}
 <div class="md">
 {% include "class_list.html" %}
+{% if graph %}{% include "graph.html" %}{% else %}
 <div class="detail">
   {% if current %}
   {% include "detail_head.html" %}
   {% with draft_id=d.id, table=table, target=None, history=ask_history %}{% include "ask_box.html" %}{% endwith %}
   {% if items %}
-  <table>
-  <tr><th>Kind</th><th>Database side</th><th>Name / label / description</th><th>conf</th><th>Notes</th><th>Status</th><th>Action</th></tr>
+  <table class="rv">
+  <colgroup><col style="width:12.5rem"><col style="width:8.5rem"><col><col style="width:5.2rem"><col style="width:7rem"></colgroup>
+  {% set ns = namespace(g=None) %}
+  {% set groups = {'class': 'Class', 'superclass': 'Proposed superclasses', 'subclass': 'Subclasses (by value)', 'dtprop': 'Datatype properties', 'objprop': 'Object properties', 'metric': 'Metrics'} %}
   {% for it in items %}
+  {% if groups[it.kind] != ns.g %}{% set ns.g = groups[it.kind] %}
+  <tr class="sec"><th>{{ ns.g }} <span class="n">{{ items|selectattr('kind', 'equalto', it.kind)|list|length }}</span></th><th>{{ {'dtprop': 'Type', 'objprop': 'Range', 'metric': 'Now'}.get(it.kind, '') }}</th><th>Name / label / description{{ ' / expression' if it.kind == 'metric' else '' }}</th><th>Status</th><th></th></tr>
+  {% endif %}
   {% include "draft_row.html" %}
   {% endfor %}
   </table>
   {% else %}
-  <p class="muted">Nothing in "{{ status }}" for this class.</p>
+  <p class="empty">Nothing in “{{ status }}” for this class.</p>
+  {% endif %}
+  {% if not current.shared and relatable and relatable.columns %}
+  <details class="addmetric"{% if relation_error %} open{% endif %}>
+    <summary>+ Add a relation</summary>
+    <form hx-post="/ui/drafts/{{ d.id }}/tables/{{ table }}/relations" hx-target="#panel" hx-swap="outerHTML">
+      <input type="hidden" name="status" value="{{ status }}">
+      <p class="muted">An object property from {{ current.name }} to another class, through a column of <code>{{ table|lower }}</code> that holds the other class's key. The values are checked against the database before it is saved.</p>
+      <div class="am-grid rel">
+        <label>Column <input name="columns" list="rel-cols" placeholder="store_id" value="{{ relation_form.columns if relation_form else '' }}" spellcheck="false" autocomplete="off" required></label>
+        <label>Points at <select name="ref_table" required>
+          <option value="">Choose a class</option>
+          {% for t in relatable.targets %}<option value="{{ t.table }}"{% if relation_form and relation_form.ref_table == t.table %} selected{% endif %}>{{ t.name }} ({{ t.pk|join(', ') }})</option>{% endfor %}
+        </select></label>
+        <label>Name <input name="name" placeholder="shipsTo" value="{{ relation_form.name if relation_form else '' }}" spellcheck="false" required></label>
+        <label>Label <input name="label" placeholder="ships to" value="{{ relation_form.label if relation_form else '' }}"></label>
+      </div>
+      <label>Description <input name="comment" placeholder="The store a shipment is delivered to." value="{{ relation_form.comment if relation_form else '' }}"></label>
+      <datalist id="rel-cols">{% for c in relatable.columns %}<option value="{{ c }}">{% endfor %}</datalist>
+      {% if relation_error %}<p class="bad">✕ {{ relation_error }}</p>{% endif %}
+      <button type="submit" class="btn primary">Check and add</button>
+    </form>
+  </details>
+  {% endif %}
+  {% if not current.shared %}
+  <details class="addmetric{% if relatable and relatable.columns %} next{% endif %}"{% if metric_error %} open{% endif %}>
+    <summary>+ Add a metric</summary>
+    <form hx-post="/ui/drafts/{{ d.id }}/tables/{{ table }}/metrics" hx-target="#panel" hx-swap="outerHTML">
+      <input type="hidden" name="status" value="{{ status }}">
+      <p class="muted">A named calculation over the rows of <code>{{ table|lower }}</code>, so every question uses the same formula. Write one SQL aggregate expression; it is run against the database before it is saved.</p>
+      <div class="am-grid">
+        <label>Name <input name="name" placeholder="grossMarginPct" value="{{ metric_form.name if metric_form else '' }}" spellcheck="false" required></label>
+        <label>Label <input name="label" placeholder="Gross Margin %" value="{{ metric_form.label if metric_form else '' }}"></label>
+        <label>Description <input name="comment" placeholder="Share of net sales left after cost of goods." value="{{ metric_form.comment if metric_form else '' }}"></label>
+      </div>
+      <label>Expression <input class="expr" name="expression" placeholder="(SUM(net_sales_amount) - SUM(cost_amount)) / NULLIF(SUM(net_sales_amount), 0)" value="{{ metric_form.expression if metric_form else '' }}" spellcheck="false" required></label>
+      {% if metric_error %}<p class="bad">✕ {{ metric_error }}</p>{% endif %}
+      <button type="submit" class="btn primary">Check and add</button>
+    </form>
+  </details>
   {% endif %}
   {% endif %}
 </div>
+{% endif %}
 </div>
 {% endif %}
 {% endif %}

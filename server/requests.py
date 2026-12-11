@@ -5,6 +5,8 @@ Operations the LLM may propose (nothing else is accepted):
   update               change name / label / comment of an existing item
   reject               take an existing item out of the ontology
   add_value_subclass   add a subclass of the table's class selected by a column value (WHERE column = value)
+  add_relation         add an object property the database has no foreign key for
+  add_metric           add a named calculation over the table's rows (server/metrics.py); checked against the database
 Applied changes count as approved. Every request and its outcome is kept as history.
 """
 from __future__ import annotations
@@ -19,6 +21,8 @@ from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse
 
 from server import drafts as D
+from server import metrics as M
+from server import relations as R
 
 router = APIRouter()
 templates = D.templates
@@ -31,7 +35,7 @@ with D.db() as _c:
         message TEXT, operations TEXT, error TEXT, created_at TEXT, decided_at TEXT)""")
 
 SYSTEM = """You help a data steward edit a draft business ontology generated from a relational database.
-You get the draft items of one table (its class, value subclasses, datatype properties, object properties), the table's
+You get the draft items of one table (its class, value subclasses, datatype properties, object properties, metrics), the table's
 columns with types, and the steward's request. Propose the smallest set of edits that fulfils the request.
 Allowed operations:
 - update: change name / label / comment of an existing item (omit fields you do not change). Class names UpperCamelCase,
@@ -43,6 +47,11 @@ Allowed operations:
   foreign key for it (an implicit join). Give this table's columns and the matching primary-key columns of the other
   table, in the same order; the other tables and their primary keys are listed. Property name is a lowerCamelCase
   verb phrase (isPartOfPolicy, belongsToCustomer).
+- add_metric: add a named calculation over the rows of this table when the steward defines how a business number is
+  computed (net sales, gross margin %, availability). "expression" is ONE SQL aggregate expression over this table's
+  columns, unqualified, PostgreSQL syntax: no SELECT, FROM, WHERE or GROUP BY (the client adds those). Guard divisions
+  with NULLIF(..., 0). Ratios divide totals: SUM(a) / NULLIF(SUM(b), 0), never AVG(a / b), unless the steward says so.
+  Metric name is lowerCamelCase (grossMarginPct), the label is what the business calls it ("Gross Margin %").
 Refer to existing items only by the ids given (i1, i2, ...). Never invent columns or items. If the request cannot be done
 with these operations, return no operations and say why in "message".
 Output raw JSON only:
@@ -50,7 +59,8 @@ Output raw JSON only:
  "operations": [{"op": "update", "item": "i3", "name": "...", "label": "...", "comment": "..."},
                 {"op": "reject", "item": "i4", "reason": "..."},
                 {"op": "add_value_subclass", "column": "...", "value": "...", "class_name": "...", "label": "...", "comment": "..."},
-                {"op": "add_relation", "columns": ["..."], "ref_table": "...", "ref_columns": ["..."], "property_name": "...", "label": "...", "comment": "..."}]}"""
+                {"op": "add_relation", "columns": ["..."], "ref_table": "...", "ref_columns": ["..."], "property_name": "...", "label": "...", "comment": "..."},
+                {"op": "add_metric", "name": "...", "label": "...", "comment": "...", "expression": "..."}]}"""
 
 NAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")
 
@@ -80,7 +90,7 @@ def _run(req_id: str) -> None:
             lines.append(json.dumps({"id": sid, "kind": it["kind"], "db": it["key"].lower(), "name": it["decided_name"] or it["name"],
                                      "label": it["decided_label"] if it["decided_label"] is not None else it["label"],
                                      "comment": it["decided_comment"] if it["decided_comment"] is not None else it["comment"],
-                                     "status": it["status"], "notes": {k: v for k, v in it["detail"].items() if k in ("xsd", "where", "parent", "domain", "range", "technical")}},
+                                     "status": it["status"], "notes": {k: v for k, v in it["detail"].items() if k in ("xsd", "where", "parent", "domain", "range", "technical", "expression")}},
                                     ensure_ascii=False))
         cols = [f"  - {c['name']} {c['type']}{' PK' if c['pk'] else ''}{' FK' if c['fk'] else ''}" for c in _table_columns(r["draft_id"], r["table_name"])]
         target = next((sid for sid, it in short.items() if it["id"] == r["item_id"]), None)
@@ -89,8 +99,11 @@ def _run(req_id: str) -> None:
         prompt = "\n".join([f"Table: {r['table_name'].lower()}", "Columns:", *cols, "", "Other tables (primary key columns):", *others, "", "Draft items:", *lines, "",
                             f"The request is about item {target}." if target else "The request is about this table.",
                             "Steward's request:", r["comment"]])
-        out = dmp.llm_json(SYSTEM, prompt)
-        ops = _validate(out.get("operations") or [], short, cols_of=[c["name"] for c in _table_columns(r["draft_id"], r["table_name"])], catalog=cat)
+        with el.PROVIDER_LOCK:
+            el.set_provider(d["provider"])
+            out = dmp.llm_json(SYSTEM, prompt)
+        ops = _validate(out.get("operations") or [], short, cols_of=[c["name"] for c in _table_columns(r["draft_id"], r["table_name"])], catalog=cat,
+                        draft_id=r["draft_id"], table=r["table_name"])
         with D.db() as c:
             c.execute("UPDATE draft_requests SET status='proposed', message=?, operations=? WHERE id=?",
                       (out.get("message", ""), json.dumps(ops, ensure_ascii=False), req_id))
@@ -99,7 +112,7 @@ def _run(req_id: str) -> None:
             c.execute("UPDATE draft_requests SET status='failed', error=? WHERE id=?", (traceback.format_exc()[-2000:], req_id))
 
 
-def _validate(ops: list[dict], short: dict, cols_of: list[str], catalog: list[dict] | None = None) -> list[dict]:
+def _validate(ops: list[dict], short: dict, cols_of: list[str], catalog: list[dict] | None = None, draft_id: str | None = None, table: str | None = None) -> list[dict]:
     """Keep only well-formed operations; attach the before state so the reviewer sees a diff."""
     good = []
     by_name = {t["name"].upper(): t for t in (catalog or [])}
@@ -138,6 +151,19 @@ def _validate(ops: list[dict], short: dict, cols_of: list[str], catalog: list[di
                 continue
             good.append({"op": kind, "columns": cols, "ref_table": ref["name"], "ref_columns": rcols, "property_name": op["property_name"],
                          "label": op.get("label", ""), "comment": op.get("comment", "")})
+        elif kind == "add_metric" and draft_id and table:
+            # a formula that does not run is shown to the steward with the database's message instead of being dropped silently
+            entry = {"op": kind, "name": str(op.get("name", "")), "label": op.get("label", ""), "comment": op.get("comment", ""), "expression": str(op.get("expression", ""))}
+            try:
+                with D.db() as c:
+                    problem = M.name_problem(c, draft_id, table, entry["name"])
+                if problem:
+                    raise ValueError(problem)
+                entry["expression"] = M.clean_expression(entry["expression"])
+                entry["sample"] = M.evaluate(draft_id, table, entry["expression"])
+            except ValueError as e:
+                entry["error"] = str(e)
+            good.append(entry)
     return good
 
 
@@ -170,24 +196,10 @@ def _apply(req: dict) -> None:
                                None, detail, "approved", None, None, None, D.now()))
             elif op["op"] == "add_relation":
                 # an object property the database has no foreign key for; write_obda builds the target IRI from these columns
-                ref_t = op["ref_table"].upper()
-                key = f"{table}.{','.join(c.upper() for c in op['columns'])} -> {ref_t}"
-                model["objprops"].append({"table": table, "cols": [c.upper() for c in op["columns"]], "name": op["property_name"], "label": op["label"],
-                                          "comment": op["comment"], "domain_t": table, "range_t": ref_t, "join": None,
-                                          "manual": {"ref_cols": [c.upper() for c in op["ref_columns"]]}, "confidence": None})
-                idx = len(model["objprops"]) - 1
-                dom_name = model["classes"].get(table, {}).get("name", table)
-                rng_name = model["classes"].get(ref_t, {}).get("name", ref_t)
-                detail = json.dumps({"domain": dom_name, "range": rng_name, "join": False, "source": "steward request (no foreign key in the database)",
-                                     "on": " AND ".join(f"{table.lower()}.{a} = {op['ref_table']}.{b}" for a, b in zip(op["columns"], op["ref_columns"]))})
-                existing = c.execute("SELECT id FROM draft_items WHERE draft_id=? AND key=?", (req["draft_id"], key)).fetchone()
-                if existing:
-                    c.execute("UPDATE draft_items SET ref=?, name=?, label=?, comment=?, detail=?, status='approved', decided_name=NULL, decided_label=NULL, decided_comment=NULL, decided_at=? WHERE id=?",
-                              (json.dumps({"objprop": idx}), op["property_name"], op["label"], op["comment"], detail, D.now(), existing["id"]))
-                else:
-                    c.execute("INSERT INTO draft_items VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                              (str(uuid.uuid4()), req["draft_id"], "objprop", table, key, json.dumps({"objprop": idx}), op["property_name"], op["label"], op["comment"],
-                               None, detail, "approved", None, None, None, D.now()))
+                R.insert(c, model, req["draft_id"], table, op["columns"], op["ref_table"], op["ref_columns"], op["property_name"], op["label"], op["comment"],
+                         "steward request (no foreign key in the database)")
+            elif op["op"] == "add_metric" and not op.get("error"):
+                M.insert(c, req["draft_id"], table, op["name"], op["label"], op["comment"], op["expression"], op.get("sample", ""), "steward request")
         c.execute("UPDATE drafts SET model=? WHERE id=?", (json.dumps(model, ensure_ascii=False), req["draft_id"]))
         c.execute("UPDATE draft_requests SET status='applied', decided_at=? WHERE id=?", (D.now(), req["id"]))
 

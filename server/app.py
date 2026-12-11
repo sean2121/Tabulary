@@ -38,6 +38,10 @@ from server import connections as _conns  # noqa: E402  (saved database connecti
 app.include_router(_conns.router)
 from server import requests as _reqs  # noqa: E402  (ask the LLM to edit a draft)
 app.include_router(_reqs.router)
+from server import metrics as _metrics  # noqa: E402  (named calculations attached to a class)
+app.include_router(_metrics.router)
+from server import relations as _relations  # noqa: E402  (relations added by hand)
+app.include_router(_relations.router)
 from serve import mcp_http as _mcp  # noqa: E402  (MCP over HTTP: the reviewed vocabulary + read-only SQL for LLM clients)
 app.include_router(_mcp.router)
 

@@ -93,6 +93,7 @@ def describe(model: dict, dm: dict, info: dict, detail: str = "full") -> str:
                 L.append(f"- {c['name']} (abstract, no table): {c.get('comment') or ''}{unrev(c)}")
             else:
                 L.append(f"- {c['name']} (table {_tbl(dm, k)}): {c.get('comment') or ''}{unrev(c)}")
+        L += _metric_lines(model, dm, None, heading="## Metrics")
         return "\n".join(L) + "\n"
 
     L.append("## Classes")
@@ -146,7 +147,26 @@ def describe(model: dict, dm: dict, info: dict, detail: str = "full") -> str:
             for sk, sc in subs_by_parent[k]:
                 col, val = sc["filter"]
                 L.append(f"- {sc['name']}: rows where {t}.{_colname(dm, k, col)} = '{val}'; {sc.get('comment') or ''}{unrev(sc)}")
+        L += _metric_lines(model, dm, k)
     return "\n".join(x for x in L if x is not None) + "\n"
+
+
+METRIC_RULE = ("use the expression exactly as written whenever the metric is asked for; it aggregates rows of the table, "
+               "so add WHERE, GROUP BY and joins for the slice the question wants, and never average a ratio metric over groups")
+
+
+def _metric_lines(model: dict, dm: dict, table: str | None, heading: str | None = None, with_sql_hint: bool = False) -> list[str]:
+    """Approved metrics of one class (table=None: of all classes), each with its SQL expression."""
+    ms = [m for m in model.get("metrics") or [] if table is None or m["table"] == table]
+    if not ms:
+        return []
+    cls = model["classes"]
+    L = ([""] if heading else []) + [heading or "Metrics", f"({METRIC_RULE})"] if heading else [f"Metrics ({METRIC_RULE}):"]
+    for m in ms:
+        where = f" over {cls[m['table']]['name']} (table {_tbl(dm, m['table'])})" if table is None or with_sql_hint else ""
+        label = f" \"{m['label']}\"" if m.get("label") else ""
+        L.append(f"- {m['name']}{label}{where} = `{m['expression']}`: {m.get('comment') or ''}")
+    return L
 
 
 def _join_text(dm: dict, p: dict) -> str:
@@ -219,6 +239,7 @@ def describe_ontology(model: dict, dm: dict, info: dict, detail: str = "full") -
         for k, c in classes.items():
             parent = f" ⊂ {cname(c['parent'])}" if c.get("parent") and c["parent"] in classes else ""
             L.append(f"- {cname(k)}{parent}: {c.get('comment') or ''}{unrev(c)}")
+        L += _metric_lines(model, dm, None, heading="## Metrics (SQL, not SPARQL: compute with query_sql)")
         return "\n".join(L) + "\n"
     L.append("## Classes")
     for k, c in classes.items():
@@ -249,4 +270,5 @@ def describe_ontology(model: dict, dm: dict, info: dict, detail: str = "full") -
             L.append("Subclasses (by a code value in the data):")
             for sc in subs_by_parent[k]:
                 L.append(f"- :{sc['name']}: {sc.get('comment') or ''}{unrev(sc)}")
+    L += _metric_lines(model, dm, None, heading="## Metrics (SQL, not SPARQL: compute with query_sql, e.g. SELECT <expression> FROM <table>)")
     return "\n".join(x for x in L if x is not None) + "\n"

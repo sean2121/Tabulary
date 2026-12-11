@@ -13,7 +13,9 @@
     {% elif op.op == 'reject' %}
     <tr><td class="op">reject</td><td><code>{{ op.db }}</code></td><td><del>{{ op.before.name }}</del> <span class="muted">{{ op.reason }}</span></td></tr>
     {% else %}
-    {% if op.op == 'add_relation' %}
+    {% if op.op == 'add_metric' %}
+    <tr><td class="op">add metric</td><td><code>{{ op.expression }}</code></td><td>{% if op.error %}<span class="bad">✕ {{ op.error }}</span> <span class="muted">(will not be added)</span>{% else %}<ins>{{ op.name }}</ins> <span class="muted">{{ op.label }} — {{ op.comment }} · currently {{ op.sample }}</span>{% endif %}</td></tr>
+    {% elif op.op == 'add_relation' %}
     <tr><td class="op">add relation</td><td><code>{{ op.columns|join(', ') }} → {{ op.ref_table }}({{ op.ref_columns|join(', ') }})</code></td><td><ins>{{ op.property_name }}</ins> <span class="muted">{{ op.label }} — {{ op.comment }}</span></td></tr>
     {% else %}
     <tr><td class="op">add subclass</td><td><code>WHERE {{ op.column }} = '{{ op.value }}'</code></td><td><ins>{{ op.class_name }}</ins> <span class="muted">{{ op.label }} — {{ op.comment }}</span></td></tr>

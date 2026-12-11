@@ -138,7 +138,9 @@ def run_draft(draft_id: str, conninfo: str, password: str | None, schema: str, p
                 _set_step(draft_id, f"3/3 LLM proposals: table {seen[0]} of {n_tables} ({m.strip().split(':', 1)[0]})", seen[0], n_tables)
             elif m.startswith("harmonize"):
                 _set_step(draft_id, "3/3 harmonizing names across the ontology", n_tables, n_tables)
-        res = dmp.run_pipeline(tables, stats, wd / "boot.obda", level=stats_level, domain=domain or None, schema=schema, ns=ns, do_harmonize=True, log=log)
+        with el.PROVIDER_LOCK:  # a second draft waits here instead of calling this draft's model
+            el.set_provider(provider)
+            res = dmp.run_pipeline(tables, stats, wd / "boot.obda", level=stats_level, domain=domain or None, schema=schema, ns=ns, do_harmonize=True, log=log)
         model, props = res["model"], res["props"]
         items = _items_from_model(draft_id, model, props, res["dm"])
         counts: dict[str, int] = {}
@@ -160,6 +162,7 @@ def _status(conf) -> str:
         return "review"
 
 
+KIND_WORDS = {"class": "class", "subclass": "subclass", "superclass": "superclass", "dtprop": "datatype property", "objprop": "object property", "metric": "metric"}
 SHARED = "~SHARED"  # pseudo table name grouping proposals that span several tables
 
 
@@ -198,7 +201,13 @@ def _items_from_model(draft_id: str, model: dict, props: dict, dm: dict) -> list
                 lc.get("confidence"), {"column": col["name"], "xsd": col["xsd"], "technical": "LLM: identifier / key column" if not lc or not lc.get("keep") else "join table column"}, "review")
     for i, p in enumerate(model["objprops"]):
         key = f"{p['table']}.{','.join(p['cols'])} -> {p['range_t']}" if not p["join"] else f"{p['table']} (join) {p['domain_t']} -> {p['range_t']}"
-        add("objprop", p["table"], key, {"objprop": i}, p["name"], p["label"], p["comment"], p.get("confidence"), {"domain": cls[p["domain_t"]]["name"], "range": cls[p["range_t"]]["name"], "join": bool(p["join"])}, _status(p.get("confidence")))
+        inf = p.get("inferred")  # found in the data, not declared in the database: always a human decision
+        detail = {"domain": cls[p["domain_t"]]["name"], "range": cls[p["range_t"]]["name"], "join": bool(p["join"])}
+        if p.get("reads_as"):
+            detail["reads_as"] = p["reads_as"]
+        if inf:
+            detail["inferred"] = f"no foreign key in the database; all {inf['distinct']} values of {', '.join(p['cols']).lower()} exist in {inf['ref']}" + ("" if inf.get("name_match") else " (the column name does not point there)")
+        add("objprop", p["table"], key, {"objprop": i}, p["name"], p["label"], p["comment"], p.get("confidence"), detail, "review" if inf else _status(p.get("confidence")))
     return rows
 
 
@@ -222,10 +231,11 @@ def _final_model(draft_id: str) -> tuple[dict, dict]:
                 "comment": it["decided_comment"] if it["decided_comment"] is not None else it["comment"]}
 
     # Export rule: structure taken from the database (tables, columns, foreign-key relations) is exported unless rejected;
-    # unreviewed items carry a review-status mark. Structure the LLM added (value subclasses, superclasses) needs approval.
+    # unreviewed items carry a review-status mark. Structure the LLM added (value subclasses, superclasses), relations
+    # inferred from the data and metrics need approval.
     # "pruned" only exists in drafts created before columns stopped being dropped; those stay out.
     def included(it: dict) -> bool:
-        if it["kind"] in ("subclass", "superclass"):
+        if it["kind"] in ("subclass", "superclass", "metric") or (it["kind"] == "objprop" and '"inferred"' in (it.get("detail") or "")):
             return it["status"] == "approved"
         return it["status"] in ("auto", "approved", "review")
 
@@ -277,7 +287,12 @@ def _final_model(draft_id: str) -> tuple[dict, dict]:
     for p in dtprops:
         if p["name"] in super_props:
             p["domain_class"] = super_props[p["name"]]
-    final = {"classes": classes, "dtprops": dtprops, "objprops": objprops, "pruned": [], "ns": model["ns"], "subtype_of": model.get("subtype_of", {})}
+    metrics = []  # named calculations (server/metrics.py): steward-added, so only approved ones
+    for it in items:
+        if it["kind"] == "metric" and included(it) and it["table_name"] in classes:
+            detail = json.loads(it["detail"]) if it.get("detail") else {}
+            metrics.append(apply({"table": it["table_name"], "expression": detail.get("expression", "")}, it))
+    final = {"classes": classes, "dtprops": dtprops, "objprops": objprops, "metrics": metrics, "pruned": [], "ns": model["ns"], "subtype_of": model.get("subtype_of", {})}
     return final, dm
 
 
@@ -361,7 +376,31 @@ def list_items(draft_id: str, status: str | None = None, table: str | None = Non
             d = dict(r)
             d["detail"] = json.loads(d["detail"]) if d["detail"] else {}
             out.append(d)
-        return out
+    cols = _columns(draft_id)
+    for d in out:
+        if d["kind"] == "dtprop":
+            d["col"] = cols.get(_first_column(d))  # database type and key flags, shown next to the column
+    out.sort(key=lambda d: (d["table_name"], _KIND_RANK.get(d["kind"], 3), (cols.get(_first_column(d)) or {}).get("pos", 10**6)))  # stable: ties keep the key order
+    return out
+
+
+_KIND_RANK = {"class": 0, "subclass": 1, "dtprop": 2, "metric": 4}
+
+
+def _first_column(d: dict) -> tuple[str, str]:
+    """(TABLE, COLUMN) a property row starts from: 'T.C' for datatype properties, 'T.C1,C2 -> R' for object properties."""
+    t, _, rest = d["key"].partition(".")
+    return t.upper(), rest.split(" ->")[0].split(",")[0].strip().upper()
+
+
+def _columns(draft_id: str) -> dict[tuple[str, str], dict]:
+    """Columns as scanned, by (TABLE, COLUMN): position in the table (properties are listed in that order), database type, key flags."""
+    try:
+        tables = json.loads((WORK / draft_id / "catalog.json").read_text())["tables"]
+    except (OSError, ValueError, KeyError):
+        return {}
+    return {(t["name"].upper(), c["name"].upper()): {"pos": i, "type": c.get("type"), "pk": c.get("pk"), "fk": c.get("fk"), "fk_inferred": c.get("fk_inferred"), "nullable": c.get("nullable")}
+            for t in tables for i, c in enumerate(t["columns"])}
 
 
 class ItemDecision(BaseModel):
@@ -376,7 +415,20 @@ def decide_item(item_id: str, body: ItemDecision) -> dict:
     return _decide(item_id, body.decision, body.name, body.label, body.comment)
 
 
-def _decide(item_id: str, decision: str, name, label, comment) -> dict:
+def _decide(item_id: str, decision: str, name, label, comment, expression: str | None = None) -> dict:
+    if decision == "approve" and expression:  # a metric whose formula was edited: check it against the database before saving
+        from server import metrics as M
+        with db() as c:
+            r = c.execute("SELECT draft_id, table_name, detail FROM draft_items WHERE id=? AND kind='metric'", (item_id,)).fetchone()
+        if r:
+            detail = json.loads(r["detail"] or "{}")
+            try:
+                detail["expression"] = M.clean_expression(expression)
+                detail["sample"] = M.evaluate(r["draft_id"], r["table_name"], detail["expression"])
+            except ValueError as e:
+                raise HTTPException(400, f"expression: {e}")
+            with db() as c:
+                c.execute("UPDATE draft_items SET detail=? WHERE id=?", (json.dumps(detail, ensure_ascii=False), item_id))
     with db() as c:
         r = c.execute("SELECT * FROM draft_items WHERE id=?", (item_id,)).fetchone()
         if not r:
@@ -397,6 +449,8 @@ def _decide(item_id: str, decision: str, name, label, comment) -> dict:
             raise HTTPException(400, "decision must be approve | reject | reset")
         d = dict(c.execute("SELECT * FROM draft_items WHERE id=?", (item_id,)).fetchone())
         d["detail"] = json.loads(d["detail"]) if d["detail"] else {}
+        if d["kind"] == "dtprop":
+            d["col"] = _columns(d["draft_id"]).get(_first_column(d))
         return d
 
 
@@ -423,19 +477,63 @@ def _class_list(draft_id: str) -> list[dict]:
                       MAX(CASE WHEN kind = 'class' AND key = table_name THEN COALESCE(decided_name, name) END) AS class_name,
                       MAX(CASE WHEN kind = 'class' AND key = table_name THEN detail END) AS class_detail
                FROM draft_items WHERE draft_id = ? GROUP BY table_name""", (draft_id,)).fetchall()
+        subs: dict[str, list[dict]] = {}  # value subclasses live in their parent's table; listed under it unless rejected
+        for r in c.execute("SELECT table_name, COALESCE(decided_name, name) AS name, status FROM draft_items WHERE draft_id = ? AND kind = 'subclass' AND status != 'rejected' ORDER BY 2", (draft_id,)):
+            subs.setdefault(r["table_name"], []).append({"name": r["name"], "status": r["status"]})
     out = []
     for r in rows:
         detail = json.loads(r["class_detail"]) if r["class_detail"] else {}
         shared = r["table_name"] == SHARED
         out.append({"table": r["table_name"], "class_name": "Shared concepts" if shared else (r["class_name"] or r["table_name"].lower()),
-                    "review": r["review"] or 0, "total": r["total"], "referenced": detail.get("kind") == "referenced (out of scope)", "shared": shared})
+                    "review": r["review"] or 0, "total": r["total"], "referenced": detail.get("kind") == "referenced (out of scope)", "shared": shared, "subclasses": subs.get(r["table_name"], [])})
     # shared proposals first, then in-scope classes, then referenced stubs; alphabetical inside each group
     return sorted(out, key=lambda x: (not x["shared"], x["referenced"], x["class_name"].lower()))
 
 
-def _panel_ctx(draft_id: str, status: str, table: str | None) -> dict:
+def _graph(draft_id: str) -> dict:
+    """Classes as nodes, relations and subclass links as edges, for the overview drawing. Rejected items are left out;
+    what still needs review is marked so the picture shows what will be exported and what is only proposed."""
+    with db() as c:
+        items = [dict(r) for r in c.execute("SELECT * FROM draft_items WHERE draft_id=? AND status != 'rejected'", (draft_id,))]
+    nm = lambda it: it["decided_name"] or it["name"]  # noqa: E731
+    review: dict[str, int] = {}
+    props: dict[str, int] = {}
+    for it in items:
+        review[it["table_name"]] = review.get(it["table_name"], 0) + (it["status"] == "review")
+        props[it["table_name"]] = props.get(it["table_name"], 0) + (it["kind"] == "dtprop" and it["status"] != "pruned")
+    nodes, edges, by_name = [], [], {}
+    for it in items:
+        detail = json.loads(it["detail"] or "{}")
+        if it["kind"] == "class":
+            n = props.get(it["key"], 0)
+            nodes.append({"id": it["key"], "table": it["key"], "name": nm(it), "kind": "class", "review": review.get(it["key"], 0),
+                          "sub": f"{n} propert{'y' if n == 1 else 'ies'}" if n else "", "title": f"{nm(it)}: table {it['key'].lower()}"})
+            by_name[it["name"]] = it["key"]
+        elif it["kind"] == "subclass":
+            nodes.append({"id": it["key"], "table": it["table_name"], "name": nm(it), "kind": "subclass", "pending": it["status"] != "approved",
+                          "title": f"{nm(it)}: rows of {it['table_name'].lower()} where {detail.get('where', '')}"})
+            edges.append({"from": it["key"], "to": it["table_name"], "kind": "sub", "status": it["status"]})
+        elif it["kind"] == "superclass":
+            nodes.append({"id": it["key"], "table": SHARED, "name": nm(it), "kind": "subclass", "pending": it["status"] != "approved", "title": f"{nm(it)}: proposed superclass"})
+    for it in items:
+        detail = json.loads(it["detail"] or "{}")
+        if it["kind"] == "class" and detail.get("parent") in by_name:  # a subtype table (its primary key is a foreign key to the parent)
+            edges.append({"from": it["key"], "to": by_name[detail["parent"]], "kind": "sub", "status": it["status"]})
+        elif it["kind"] == "superclass":
+            edges += [{"from": by_name[m], "to": it["key"], "kind": "sub", "status": it["status"]} for m in detail.get("members") or [] if m in by_name]
+        elif it["kind"] == "objprop":
+            rng = it["key"].rsplit(" -> ", 1)[-1]
+            dom = it["key"].split("(join) ", 1)[1].rsplit(" -> ", 1)[0] if "(join) " in it["key"] else it["table_name"]
+            edges.append({"from": dom, "to": rng, "kind": "rel", "label": nm(it), "status": it["status"]})
+    return {"draft": draft_id, "nodes": nodes, "edges": edges}
+
+
+def _panel_ctx(draft_id: str, status: str, table: str | None, view: str | None = None) -> dict:
     d = get_draft(draft_id)
     ctx = {"d": d, "status": status, "table": table, "items": [], "counts": {}, "classes": [], "current": None, "ask_history": []}
+    if d["status"] == "done" and view == "graph":
+        ctx["classes"], ctx["graph"], ctx["table"] = _class_list(draft_id), _graph(draft_id), None
+        return ctx
     if d["status"] == "done":
         classes = _class_list(draft_id)
         if not table or table not in {x["table"] for x in classes}:
@@ -449,6 +547,9 @@ def _panel_ctx(draft_id: str, status: str, table: str | None) -> dict:
             except sqlite3.OperationalError:
                 ctx["ask_history"] = []
         ctx["items"] = list_items(draft_id, None if status == "all" else status, table)
+        if table:
+            from server import relations  # imports this module
+            ctx["relatable"] = relations.targets(draft_id, table)
         with db() as c:
             ctx["counts"] = {r["status"]: r["n"] for r in c.execute(
                 "SELECT status, COUNT(*) n FROM draft_items WHERE draft_id=? AND table_name=? GROUP BY status", (draft_id, table))}
@@ -485,23 +586,23 @@ def ui_create(request: Request, connection_id: str = Form(""), conninfo: str = F
 
 
 @router.get("/ui/drafts/{draft_id}/panel", response_class=HTMLResponse)
-def ui_panel(request: Request, draft_id: str, status: str = "all", table: str | None = None):
-    return templates.TemplateResponse(request, "draft_panel.html", _panel_ctx(draft_id, status, table))
+def ui_panel(request: Request, draft_id: str, status: str = "all", table: str | None = None, view: str | None = None):
+    return templates.TemplateResponse(request, "draft_panel.html", _panel_ctx(draft_id, status, table, view))
 
 
 @router.get("/ui/drafts/{draft_id}", response_class=HTMLResponse)
-def ui_draft(request: Request, draft_id: str, status: str = "all", table: str | None = None):
+def ui_draft(request: Request, draft_id: str, status: str = "all", table: str | None = None, view: str | None = None):
     """Direct link: the home page with this draft loaded in the panel."""
     from server import connections as _conns
-    return templates.TemplateResponse(request, "index.html", {"drafts": list_drafts(), **_conns.home_ctx(), **_panel_ctx(draft_id, status, table)})
+    return templates.TemplateResponse(request, "index.html", {"drafts": list_drafts(), **_conns.home_ctx(), **_panel_ctx(draft_id, status, table, view)})
 
 
 @router.post("/ui/draft-items/{item_id}/decision", response_class=HTMLResponse)
 def ui_decide(request: Request, item_id: str, decision: str = Form(...), name: str = Form(""), label: str = Form(""), comment: str = Form(""),
-              view_status: str = Form("all"), view_table: str = Form("")):
+              expression: str = Form(""), view_status: str = Form("all"), view_table: str = Form("")):
     """Returns the updated row (or nothing if it no longer belongs to the current tab), plus the tab counts and the
     class list as out-of-band swaps, so the whole view updates without a reload."""
-    it = _decide(item_id, decision, name.strip() or None, label.strip() or None, comment.strip() or None)
+    it = _decide(item_id, decision, name.strip() or None, label.strip() or None, comment.strip() or None, expression.strip() or None)
     ctx = _panel_ctx(it["draft_id"], view_status, view_table or it["table_name"])
     row = templates.get_template("draft_row.html").render(it=it) if view_status in ("all", it["status"]) else ""
     head = templates.get_template("detail_head.html").render(**ctx, oob=True)
