@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Baseline MCP server for the question-answering comparison: the raw database schema and read-only SQL, no Tabulary vocabulary.
+"""Baseline MCP server for the question-answering comparison: the raw database schema and read-only SQL, no Bottom-up Ontology vocabulary.
 
 describe_schema returns what information_schema knows (tables, columns with types, primary and foreign keys) and nothing
 else, which is what an LLM gets when it is pointed at a database directly.

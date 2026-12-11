@@ -1,9 +1,9 @@
-"""tabulary minimal server: submit a linking job -> list mappings -> approve / reject -> export.
+"""bottom-up-ontology minimal server: submit a linking job -> list mappings -> approve / reject -> export.
 
 Run:  docker compose up --build        (everything: Postgres demo database + this app)
       or locally: pip install -r requirements.txt; ONTOP_HOME=/path/to/ontop-cli uvicorn server.app:app --port 8000
 UI:   http://localhost:8000/
-State lives in SQLite under TABULARY_DATA_DIR (default ./data). Jobs run serially in a background thread.
+State lives in SQLite under BUO_DATA_DIR (default ./data). Jobs run serially in a background thread.
 """
 from __future__ import annotations
 
@@ -27,10 +27,10 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "el_proto"))
 import el_proto as el  # noqa: E402
 
-DB_PATH = Path(os.environ.get("TABULARY_DATA_DIR", str(ROOT / "data"))) / "tabulary.db"
+DB_PATH = Path(os.environ.get("BUO_DATA_DIR", os.environ.get("TABULARY_DATA_DIR") or str(ROOT / "data"))) / "tabulary.db"
 DB_PATH.parent.mkdir(exist_ok=True)
 templates = Jinja2Templates(directory=str(ROOT / "server" / "templates"))
-app = FastAPI(title="Tabulary")
+app = FastAPI(title="Bottom-up Ontology")
 app.mount("/static", StaticFiles(directory=str(ROOT / "server" / "static")), name="static")  # vendored CSS/JS, no CDN
 from server import drafts as _drafts  # noqa: E402  (ontology drafts: database -> LLM proposals -> review -> v1)
 app.include_router(_drafts.router)
@@ -220,7 +220,7 @@ def export_ttl(job_id: str) -> str:
     lines = [
         "@prefix owl: <http://www.w3.org/2002/07/owl#> .",
         "@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .",
-        "@prefix tabulary: <urn:tabulary:vocab:> .",
+        "@prefix buo: <urn:bottom-up-ontology:vocab:> .",
         "",
     ]
     for r in rows:
@@ -228,10 +228,10 @@ def export_ttl(job_id: str) -> str:
         if not uris:
             continue
         subj = f"<{base}{r['source'].replace(' ', '')}>"
-        pred = {"table": "tabulary:mapsToClass", "column": "tabulary:mapsToProperty", "fk": "tabulary:mapsToObjectProperty"}[r["kind"]]
+        pred = {"table": "buo:mapsToClass", "column": "buo:mapsToProperty", "fk": "buo:mapsToObjectProperty"}[r["kind"]]
         for u in uris:
             lines.append(f"{subj} {pred} <{u}> ;")
-            lines.append(f"    tabulary:confidence {r['confidence']:.2f} ; tabulary:status \"{r['status']}\"" + (" ; tabulary:inverse true" if r["inverse"] else "") + " .")
+            lines.append(f"    buo:confidence {r['confidence']:.2f} ; buo:status \"{r['status']}\"" + (" ; buo:inverse true" if r["inverse"] else "") + " .")
     return "\n".join(lines) + "\n"
 
 

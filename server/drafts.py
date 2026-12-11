@@ -34,7 +34,7 @@ import dm_proto as dmp  # noqa: E402
 import el_proto as el  # noqa: E402  (dm_proto adds el_proto to sys.path)
 from server import env as E  # noqa: E402  (.env loading, PGPASSWORD handling)
 
-DATA_DIR = Path(os.environ.get("TABULARY_DATA_DIR", str(ROOT / "data")))
+DATA_DIR = Path(os.environ.get("BUO_DATA_DIR", os.environ.get("TABULARY_DATA_DIR") or str(ROOT / "data")))
 DB_PATH = DATA_DIR / "tabulary.db"
 ONTOP_HOME = Path(os.environ.get("ONTOP_HOME", "/opt/ontop"))  # directory that contains the `ontop` launcher
 WORK = DATA_DIR / "drafts"

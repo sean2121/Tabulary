@@ -22,7 +22,7 @@ from fastapi.templating import Jinja2Templates
 from server import env as E
 
 ROOT = Path(__file__).resolve().parent.parent
-DB_PATH = Path(os.environ.get("TABULARY_DATA_DIR", str(ROOT / "data"))) / "tabulary.db"
+DB_PATH = Path(os.environ.get("BUO_DATA_DIR", os.environ.get("TABULARY_DATA_DIR") or str(ROOT / "data"))) / "tabulary.db"
 templates = Jinja2Templates(directory=str(ROOT / "server" / "templates"))
 router = APIRouter()
 

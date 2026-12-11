@@ -511,10 +511,10 @@ XSD_FALLBACK = "xsd:string"
 def write_ttl(model: dict, path: Path) -> None:
     ns = model["ns"]
     L = [f"@prefix : <{ns}> .", "@prefix owl: <http://www.w3.org/2002/07/owl#> .", "@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .",
-         "@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .", "@prefix tabulary: <urn:tabulary:vocab:> .", "",
+         "@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .", "@prefix buo: <urn:bottom-up-ontology:vocab:> .", "",
          f"<{ns.rstrip('#/')}> a owl:Ontology ; rdfs:comment \"Draft v1 generated from the relational schema; pending steward review.\" .",
-         'tabulary:reviewStatus a owl:AnnotationProperty ; rdfs:comment "Set to \\"unreviewed\\" on terms nobody has confirmed yet." .', ""]
-    unrev = lambda *es: ' ; tabulary:reviewStatus "unreviewed"' if any(e.get("unreviewed") for e in es) else ""  # noqa: E731
+         'buo:reviewStatus a owl:AnnotationProperty ; rdfs:comment "Set to \\"unreviewed\\" on terms nobody has confirmed yet." .', ""]
+    unrev = lambda *es: ' ; buo:reviewStatus "unreviewed"' if any(e.get("unreviewed") for e in es) else ""  # noqa: E731
     q = lambda s: json.dumps(s or "", ensure_ascii=False)  # noqa: E731
     cls = model["classes"]
     for tu, c in cls.items():
@@ -544,12 +544,12 @@ def write_ttl(model: dict, path: Path) -> None:
         r, rs = dom_rng(ps, "range_t")
         L.append(f":{name} a owl:ObjectProperty ; rdfs:label {q(p['label'])} ; rdfs:comment {q(p['comment'])}" + (f" ; rdfs:domain :{d}" if d else "") + (f" ; rdfs:range :{r}" if r else "") + unrev(*ps) + " ." + (f"  # domains: {', '.join(ds)}; ranges: {', '.join(rs)}" if not (d and r) else ""))
     if model.get("metrics"):  # named calculations: outside OWL semantics, so written as annotated individuals
-        L += ["", "tabulary:Metric a owl:Class ; rdfs:comment \"A named calculation over the rows of one class.\" .",
-              "tabulary:appliesTo a owl:AnnotationProperty ; rdfs:comment \"The class whose rows a metric aggregates.\" .",
-              "tabulary:sqlExpression a owl:AnnotationProperty ; rdfs:comment \"SQL aggregate expression over the table of that class.\" ."]
+        L += ["", "buo:Metric a owl:Class ; rdfs:comment \"A named calculation over the rows of one class.\" .",
+              "buo:appliesTo a owl:AnnotationProperty ; rdfs:comment \"The class whose rows a metric aggregates.\" .",
+              "buo:sqlExpression a owl:AnnotationProperty ; rdfs:comment \"SQL aggregate expression over the table of that class.\" ."]
         for m in model["metrics"]:
             if m["table"] in cls:
-                L.append(f":{m['name']} a tabulary:Metric ; rdfs:label {q(m['label'])} ; rdfs:comment {q(m['comment'])} ; tabulary:appliesTo :{cls[m['table']]['name']} ; tabulary:sqlExpression {q(m['expression'])} .")
+                L.append(f":{m['name']} a buo:Metric ; rdfs:label {q(m['label'])} ; rdfs:comment {q(m['comment'])} ; buo:appliesTo :{cls[m['table']]['name']} ; buo:sqlExpression {q(m['expression'])} .")
     path.write_text("\n".join(L) + "\n")
 
 

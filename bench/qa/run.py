@@ -2,8 +2,8 @@
 """Compare question answering over the demo database under three conditions, using Claude Code as the client.
 
   bare    raw schema (information_schema) + SQL           serve/bare_mcp.py
-  sql     Tabulary vocabulary (mode=sql) + SQL            serve/mcp_server.py --tools describe_schema,query_sql,distinct_values
-  sparql  Tabulary vocabulary + SPARQL through Ontop      serve/mcp_server.py --tools describe_schema,sparql,distinct_values
+  sql     Bottom-up Ontology vocabulary (mode=sql) + SQL            serve/mcp_server.py --tools describe_schema,query_sql,distinct_values
+  sparql  Bottom-up Ontology vocabulary + SPARQL through Ontop      serve/mcp_server.py --tools describe_schema,sparql,distinct_values
 
 Each question is one `claude -p` run; the reply must end with "ANSWER: <value>", which is compared with the gold value
 after normalising numbers. Small sample, one model: this shows direction, not a publishable accuracy.

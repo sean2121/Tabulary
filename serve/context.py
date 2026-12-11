@@ -1,4 +1,4 @@
-"""Build the context an LLM needs to answer questions over a database using an approved Tabulary draft.
+"""Build the context an LLM needs to answer questions over a database using an approved Bottom-up Ontology draft.
 
 The output of describe() is plain Markdown: business classes with the SQL table that realises each one,
 business attributes with their columns, and relations with their JOIN conditions. This is the "ontology as
@@ -78,7 +78,7 @@ def describe(model: dict, dm: dict, info: dict, detail: str = "full") -> str:
         return " (unreviewed)" if x.get("unreviewed") else ""
 
     schema = info.get("schema_name") or "public"
-    L = [f"# Business vocabulary: {info.get('domain') or schema} (Tabulary draft {info['id'][:8]})", "",
+    L = [f"# Business vocabulary: {info.get('domain') or schema} (Bottom-up Ontology draft {info['id'][:8]})", "",
          f"PostgreSQL schema \"{schema}\". Use the SQL table and column names given in parentheses in queries; "
          "the search_path is set to this schema so unqualified table names work. Business names (CamelCase) are "
          "for understanding, not SQL identifiers.", ""]
@@ -228,7 +228,7 @@ def describe_ontology(model: dict, dm: dict, info: dict, detail: str = "full") -
     def unrev(x: dict) -> str:
         return " (unreviewed)" if x.get("unreviewed") else ""
 
-    L = [f"# Vocabulary: {info.get('domain') or info.get('schema_name') or ''} (Tabulary draft {info['id'][:8]})", "",
+    L = [f"# Vocabulary: {info.get('domain') or info.get('schema_name') or ''} (Bottom-up Ontology draft {info['id'][:8]})", "",
          "Write SPARQL 1.1 SELECT queries with these prefixes:", "```",
          f"PREFIX : <{pfx['']}>", f"PREFIX xsd: <{pfx['xsd']}>", "```",
          "Individuals have opaque IRIs built from database keys; to show something readable, select a data property "

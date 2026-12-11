@@ -1,11 +1,11 @@
-# Tabulary
+# Bottom-up Ontology
 
 Tables in, vocabulary out.
 
 Draft a business ontology from a relational database with an LLM, review it in a web UI, and query the
 live database with SPARQL through [Ontop](https://ontop-vkg.org/). Runs with `docker compose up`.
 
-![Review screen: a steward explains two role codes and Tabulary adds the Policyholder and Agent subclasses](docs/review.png)
+![Review screen: a steward explains two role codes and Bottom-up Ontology adds the Policyholder and Agent subclasses](docs/review.png)
 
 ## Example
 
@@ -54,7 +54,7 @@ flowchart LR
    (see below).
 
 Structure that comes from the database (tables, columns, foreign-key relations) is exported unless
-rejected; unreviewed terms carry `tabulary:reviewStatus "unreviewed"`. Structure that is not in the database
+rejected; unreviewed terms carry `buo:reviewStatus "unreviewed"`. Structure that is not in the database
 (value subclasses, superclasses, relations inferred from the data, metrics) is exported only after approval.
 
 `stats_level` sets what the LLM sees: schema only, column statistics, or sample values.
@@ -71,14 +71,14 @@ grossMarginPct  "Gross Margin %"  over Sale
 
 The expression is one SQL aggregate over the table of the class. It is run against the database before it is
 saved, listed with its formula in `describe_schema`, and written to the OWL file as an annotated
-`tabulary:Metric`. The client adds the slicing (per store, per month); the formula stays as approved. A metric
+`buo:Metric`. The client adds the slicing (per store, per month); the formula stays as approved. A metric
 that needs columns of several tables is not supported yet.
 
 ## How it compares
 
 As of December 2026, from each project's README:
 
-| | Tabulary | [NVIDIA Auto Ontology](https://github.com/NVIDIA/auto-ontology) | [AWS Context Ontology Accelerator](https://github.com/aws/context-ontology-accelerator) |
+| | Bottom-up Ontology | [NVIDIA Auto Ontology](https://github.com/NVIDIA/auto-ontology) | [AWS Context Ontology Accelerator](https://github.com/aws/context-ontology-accelerator) |
 |---|---|---|---|
 | What you get | OWL file and Ontop mapping (convertible to R2RML) | Term catalog stored in Postgres with pgvector, exchanged as Apache Ossie YAML | Semantic context layer: ontologies, a knowledge graph and metrics |
 | How questions are answered | SPARQL, rewritten to SQL by Ontop; read-only SQL as a fallback | The agent writes SQL from retrieved terms; names are checked against the catalog | SPARQL federation over a virtual knowledge graph, and graph traversal |
@@ -117,11 +117,11 @@ ONTOP_HOME=/path/to/ontop-cli uvicorn server.app:app --port 8000
 | Variable | Default | Meaning |
 |---|---|---|
 | `ONTOP_HOME` | `/opt/ontop` | directory containing the `ontop` launcher |
-| `TABULARY_DATA_DIR` | `./data` | SQLite state and per-draft work files |
-| `TABULARY_CACHE_DIR` | `el_proto/cache` | LLM response cache |
+| `BUO_DATA_DIR` | `./data` | SQLite state and per-draft work files |
+| `BUO_CACHE_DIR` | `el_proto/cache` | LLM response cache |
 | `DEMO_DB_HOST` / `DEMO_DB_PORT` | `localhost` / `5433` | where the demo Postgres is reachable |
 | `DEMO_DB_PASSWORD` | `tabulary` | password of the demo Postgres |
-| `TABULARY_PW_*` (any name) | | passwords of your own databases; a saved connection stores the variable name, `.env` the value |
+| `BUO_PW_*` (any name) | | passwords of your own databases; a saved connection stores the variable name, `.env` the value |
 | `DEEPSEEK_API_KEY`, `OPENAI_API_KEY`, `OLLAMA_BASE_URL` | | LLM providers |
 | `OPENAI_MODEL`, `DEEPSEEK_MODEL`, `OLLAMA_MODEL` | `gpt-4.1-mini`, `deepseek-chat`, `mistral:latest` | default model; the UI lists the provider's models and lets you pick |
 
@@ -138,7 +138,7 @@ one finished draft as four tools:
 | `distinct_values` | values of one column with counts, for decoding codes |
 
 Drafts do not store database passwords, so the connection is passed separately (a connection saved in
-the UI, a libpq string, or `TABULARY_CONNINFO`). Passwords never go on the command line: a saved connection
+the UI, a libpq string, or `BUO_CONNINFO`). Passwords never go on the command line: a saved connection
 names an environment variable, the server reads `.env` at start-up, and psql gets the value as `PGPASSWORD`.
 Register it with Claude Code, for example:
 
@@ -181,7 +181,7 @@ subtype links may be dropped) are meaningful.
 
 `bench/qa/run.py`, with Claude Code (`sonnet`) as the client:
 
-| Database | Raw schema + SQL | Tabulary + SQL | Tabulary + SPARQL |
+| Database | Raw schema + SQL | Bottom-up Ontology + SQL | Bottom-up Ontology + SPARQL |
 |---|---|---|---|
 | Insurance demo (clean names, foreign keys) | 10/10 | 10/10 | 10/10 |
 | Retail demo (abbreviated names, undocumented codes, logical deletes, no foreign keys) | 8/9 | 9/9 | 9/9 |

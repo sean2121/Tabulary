@@ -1,4 +1,4 @@
-# tabulary application image: Python app + Ontop CLI (Java) + psql client.
+# bottom-up-ontology application image: Python app + Ontop CLI (Java) + psql client.
 FROM python:3.12-slim
 
 ARG ONTOP_VERSION=5.5.0
@@ -24,8 +24,8 @@ COPY serve ./serve
 COPY docker ./docker
 
 ENV ONTOP_HOME=/opt/ontop \
-    TABULARY_DATA_DIR=/app/data \
-    TABULARY_CACHE_DIR=/app/data/cache \
+    BUO_DATA_DIR=/app/data \
+    BUO_CACHE_DIR=/app/data/cache \
     PYTHONUNBUFFERED=1
 EXPOSE 8000
 CMD ["sh", "-c", "./docker/load_demo.sh && exec uvicorn server.app:app --host 0.0.0.0 --port 8000"]

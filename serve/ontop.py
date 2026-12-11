@@ -25,7 +25,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-DATA_DIR = Path(os.environ.get("TABULARY_DATA_DIR", str(ROOT / "data")))
+DATA_DIR = Path(os.environ.get("BUO_DATA_DIR", os.environ.get("TABULARY_DATA_DIR") or str(ROOT / "data")))
 
 
 def ontop_home() -> Path:  # read late, after .env has been loaded

@@ -1,4 +1,4 @@
-"""MCP over Streamable HTTP, served by the Tabulary web app itself.
+"""MCP over Streamable HTTP, served by the Bottom-up Ontology web app itself.
 
 POST /mcp            latest finished draft
 POST /mcp/{draft}    a specific draft
@@ -31,7 +31,7 @@ class _NoDraft(Server):
         pass
 
     def call(self, name: str, args: dict) -> str:
-        raise ValueError("no finished draft yet: create one in the Tabulary UI first")
+        raise ValueError("no finished draft yet: create one in the Bottom-up Ontology UI first")
 
 
 def _stamp(draft_id: str) -> str:

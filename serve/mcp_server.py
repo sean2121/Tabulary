@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Tabulary MCP server (stdio).
+"""Bottom-up Ontology MCP server (stdio).
 
-Exposes an approved Tabulary draft to an LLM client (Claude Code, Claude Desktop, ...) as four tools:
+Exposes an approved Bottom-up Ontology draft to an LLM client (Claude Code, Claude Desktop, ...) as four tools:
   describe_schema   the vocabulary: in SPARQL terms by default, or with the SQL tables/columns/JOINs behind it (mode=sql)
   sparql            SPARQL over the draft; Ontop translates it to SQL using the reviewed mapping (primary path)
   query_sql         read-only SQL for what SPARQL cannot express (window functions, DB-specific functions)
@@ -12,7 +12,7 @@ The protocol is JSON-RPC 2.0, one message per line on stdin/stdout (MCP stdio tr
 Usage:
   python3 -m serve.mcp_server [--draft ID] (--connection SAVED_CONNECTION_ID | --conninfo "host=... dbname=... user=...")
   Without --draft the latest finished draft is used. Drafts do not store passwords, so the connection is passed
-  separately; TABULARY_CONNINFO is used when neither flag is given. The password comes from the environment: a
+  separately; BUO_CONNINFO is used when neither flag is given. The password comes from the environment: a
   saved connection names its variable (password_env); for --conninfo use PGPASSWORD. .env in the project root is
   read at start-up, so nothing secret has to be put on the command line that the LLM client stores in its config.
 """
@@ -35,7 +35,7 @@ PROTOCOL = "2025-06-18"
 
 
 def log(msg: str) -> None:
-    print(f"[tabulary-mcp] {msg}", file=sys.stderr, flush=True)
+    print(f"[bottom-up-ontology-mcp] {msg}", file=sys.stderr, flush=True)
 
 
 class Server:
@@ -144,7 +144,7 @@ class Server:
                          "SQL with the table and column names and JOIN conditions it gives and run it with query_sql. Always show the query you ran.")
             return self.ok(mid, {"protocolVersion": params.get("protocolVersion") or PROTOCOL,
                                  "capabilities": {"tools": {}},
-                                 "serverInfo": {"name": "tabulary", "version": VERSION},
+                                 "serverInfo": {"name": "bottom-up-ontology", "version": VERSION},
                                  "instructions": instr})
         if method in ("notifications/initialized", "notifications/cancelled") or mid is None:
             return None
@@ -185,14 +185,14 @@ class Server:
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--draft", help="draft id (default: latest finished draft)")
-    ap.add_argument("--connection", help="id of a connection saved in the Tabulary UI")
+    ap.add_argument("--connection", help="id of a connection saved in the Bottom-up Ontology UI")
     ap.add_argument("--conninfo", help='libpq connection string without password, e.g. "host=localhost port=5433 dbname=tabulary user=tabulary"; set PGPASSWORD')
     ap.add_argument("--tools", help="comma-separated subset of tools to expose (benchmarking)")
     a = ap.parse_args()
     draft_id = a.draft or context.latest_done_draft_id()
     if not draft_id:
         sys.exit("no finished draft found")
-    conninfo, pw = E.split_password(a.conninfo or os.environ.get("TABULARY_CONNINFO") or "")
+    conninfo, pw = E.split_password(a.conninfo or os.environ.get("BUO_CONNINFO") or os.environ.get("TABULARY_CONNINFO") or "")
     env = E.pg_env(pw)
     if a.connection:
         from server import connections as C
@@ -202,7 +202,7 @@ def main() -> None:
         except RuntimeError as e:
             sys.exit(str(e))
     if not conninfo:
-        sys.exit("give --connection, --conninfo or TABULARY_CONNINFO")
+        sys.exit("give --connection, --conninfo or BUO_CONNINFO")
     srv = Server(draft_id, conninfo, env)
     if a.tools:
         srv.only = tuple(x.strip() for x in a.tools.split(","))

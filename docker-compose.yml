@@ -1,4 +1,4 @@
-# tabulary: cloud-independent stack. `docker compose up --build` starts everything.
+# bottom-up-ontology: cloud-independent stack. `docker compose up --build` starts everything.
 #   postgres  demo database (stands in for a customer database); the insurance demo is loaded on first start
 #   app       web UI + API (FastAPI), Ontop CLI and psql inside; state is kept in the appdata volume
 services:
@@ -27,7 +27,7 @@ services:
       - "${APP_PORT:-8000}:8000"
     env_file:
       - path: .env
-        required: false   # TABULARY_PW_* passwords for your own databases reach the container this way
+        required: false   # BUO_PW_* passwords for your own databases reach the container this way
     environment:
       ONTOP_HOME: /opt/ontop   # pinned: a host-side ONTOP_HOME in .env must not leak in through env_file
       DEMO_DB_HOST: postgres

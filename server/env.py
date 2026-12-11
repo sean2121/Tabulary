@@ -36,7 +36,7 @@ def load_dotenv(path: Path | None = None) -> None:
 def password_from_env(var: str | None) -> str:
     """The password named by var, or a clear error for the UI / the LLM client."""
     if not var:
-        raise RuntimeError("no password variable set for this connection (enter the name of an environment variable, e.g. TABULARY_PW_CRM, and put its value in .env)")
+        raise RuntimeError("no password variable set for this connection (enter the name of an environment variable, e.g. BUO_PW_CRM, and put its value in .env)")
     v = os.environ.get(var)
     if v is None:
         raise RuntimeError(f"environment variable {var} is not set (add it to .env and restart)")

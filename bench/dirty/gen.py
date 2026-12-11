@@ -5,7 +5,7 @@ undocumented code values, logical-delete flags and no foreign keys. Deterministi
 Writes db/init/02_retail.sql (schema + data, loaded by the demo Postgres on first start) when run with --sql,
 and prints the gold answers for bench/dirty/questions.yaml when run with --gold (needs the database loaded).
 
-Business rules that exist only in people's heads (and must reach the LLM through Tabulary's review):
+Business rules that exist only in people's heads (and must reach the LLM through Bottom-up Ontology's review):
   m_kokyaku.kbn        1 = individual, 2 = corporate
   t_juchu.stat         10 = ordered, 20 = shipped, 90 = cancelled
   t_juchu.del_flg      '1' = logically deleted, must be excluded from everything
