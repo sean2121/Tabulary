@@ -2,7 +2,7 @@
 
 # Bottom-up Ontology
 
-Draft an OWL ontology from a PostgreSQL or MySQL database with an LLM, review it in a web UI, and query the live
+Draft an OWL ontology from a PostgreSQL, MySQL or DuckDB database with an LLM, review it in a web UI, and query the live
 database with SPARQL through [Ontop](https://ontop-vkg.org/).
 
 **[Tutorial →](docs/tutorial.md)** From a sample database to questions, step by step, with screenshots.
@@ -55,7 +55,8 @@ it as it is when the question fits, instead of writing a new one.
 
 ## Limits
 
-- PostgreSQL and MySQL / MariaDB only (others need a dialect entry in `serve/db.py` and a JDBC driver).
+- PostgreSQL, MySQL / MariaDB and DuckDB files only (others need a dialect entry in `serve/db.py` and a JDBC driver).
+  A DuckDB file goes into `./duckdb/` and is opened read-only, without access to other files or the network.
 - No authentication on the web UI or the MCP endpoint: keep it on a trusted network.
 - A metric cannot span several tables.
 - Early-stage, single-author project.

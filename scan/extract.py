@@ -111,7 +111,7 @@ def main() -> None:
     a = ap.parse_args()
     d = DB.dialect(a.conninfo)
     q, txt = d.q, d.txt
-    schema = a.schema or (DB.parse(a.conninfo).get("dbname") if d.kind == "mysql" else "public")
+    schema = a.schema or d.default_schema(DB.parse(a.conninfo))
     sch = schema.replace("'", "''")
 
     cols = run(a.conninfo, f"""
@@ -122,7 +122,8 @@ def main() -> None:
     tables: dict[str, dict] = {}
     for c in cols:
         t = tables.setdefault(c["table_name"], {"name": c["table_name"], "columns": [], "pk": [], "fks": [], "rows": 0})
-        ty = c["data_type"]
+        ty = c["data_type"].lower()  # DuckDB reports VARCHAR, INTEGER; everything below compares lower-case names
+        ty = ty.split("(")[0] if ty.startswith(("decimal(", "numeric(")) else ty  # DuckDB puts the precision into the name; it is added below
         if c["character_maximum_length"] and int(c["character_maximum_length"]) < 65535:
             ty += f"({c['character_maximum_length']})"
         elif ty in ("numeric", "decimal") and c["numeric_precision"]:
@@ -130,7 +131,20 @@ def main() -> None:
         t["columns"].append({"name": c["column_name"], "type": ty, "nullable": c["is_nullable"] == "YES", "pk": False, "fk": False})
     # keys through the driver's own catalog reader: the same call on every database, composite keys in declared order
     try:
-        with DB.connect(a.conninfo, schema=schema) as conn:
+        if d.kind == "duckdb":  # its SQLAlchemy driver cannot read keys; DuckDB's own catalog function can
+            import ast
+            for r in run(a.conninfo, f"""SELECT table_name AS t, constraint_type AS k, constraint_column_names AS cols, referenced_table AS rt, referenced_column_names AS rcols
+                                         FROM duckdb_constraints() WHERE schema_name = '{sch}' AND constraint_type IN ('PRIMARY KEY', 'FOREIGN KEY')"""):
+                if r["t"] not in tables:
+                    continue
+                if r["k"] == "PRIMARY KEY":
+                    tables[r["t"]]["pk"] = list(ast.literal_eval(r["cols"]))
+                else:
+                    tables[r["t"]]["fks"].append({"columns": list(ast.literal_eval(r["cols"])), "ref_table": r["rt"], "ref_columns": list(ast.literal_eval(r["rcols"]))})
+            for t in tables.values():
+                t["fks"].sort(key=lambda f: (f["ref_table"], f["columns"]))
+        else:
+          with DB.connect(a.conninfo, schema=schema) as conn:
             insp = inspect(conn)
             for t in tables.values():
                 t["pk"] = list(insp.get_pk_constraint(t["name"], schema=schema).get("constrained_columns") or [])

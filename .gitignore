@@ -5,3 +5,4 @@
 *.pyc
 dm_proto/out*/
 el_proto/data/schemaorg.ttl
+/duckdb/

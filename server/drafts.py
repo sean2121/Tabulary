@@ -124,16 +124,20 @@ def run_draft(draft_id: str, conninfo: str, password: str | None, schema: str, p
         if r.returncode != 0:
             raise RuntimeError("scan failed: " + r.stderr[-2000:])
 
-        _set_step(draft_id, "2/3 Ontop bootstrap (Direct Mapping)")
-        jdbc.touch(mode=0o600)
-        jdbc.write_text(_jdbc_props(conninfo, password))
-        try:
-            r = subprocess.run(["bash", "./ontop", "bootstrap", "-b", "urn:buo:boot:/", "-p", str(jdbc), "-m", str(wd / "boot.obda"), "-t", str(wd / "boot.owl")],
-                               cwd=ONTOP_HOME, capture_output=True, text=True, timeout=1800)
-        finally:
-            jdbc.unlink(missing_ok=True)
-        if r.returncode != 0 or not (wd / "boot.obda").exists():
-            raise RuntimeError("ontop bootstrap failed: " + (r.stderr or r.stdout)[-2000:])
+        _set_step(draft_id, "2/3 Direct Mapping")
+        if DB.dialect(conninfo).ontop_bootstrap:
+            jdbc.touch(mode=0o600)
+            jdbc.write_text(_jdbc_props(conninfo, password))
+            try:
+                r = subprocess.run(["bash", "./ontop", "bootstrap", "-b", "urn:buo:boot:/", "-p", str(jdbc), "-m", str(wd / "boot.obda"), "-t", str(wd / "boot.owl")],
+                                   cwd=ONTOP_HOME, capture_output=True, text=True, timeout=1800)
+            finally:
+                jdbc.unlink(missing_ok=True)
+            if r.returncode != 0 or not (wd / "boot.obda").exists():
+                raise RuntimeError("ontop bootstrap failed: " + (r.stderr or r.stdout)[-2000:])
+        else:  # written from the scanned catalog, in the same form
+            from serve import direct_mapping
+            direct_mapping.write(json.loads((wd / "catalog.json").read_text()), wd / "boot.obda")
 
         _set_step(draft_id, "3/3 LLM proposals (one table at a time)")
         el.set_provider(provider)
@@ -346,9 +350,10 @@ def create_draft(body: DraftIn) -> dict:
     if body.connection_id:
         from server import connections as _conns
         saved = _conns.get(body.connection_id)
-        ci, shown = _conns.conninfo(saved), f"{saved['name']} ({saved['user']}@{saved['host']}:{saved['port']}/{saved['dbname']})"
+        ci = _conns.conninfo(saved)
+        shown = f"{saved['name']} ({saved['user']}@{saved['host']}:{saved['port']}/{saved['dbname']})" if saved.get("host") else f"{saved['name']} ({saved['dbname']})"
         try:
-            pw = E.password_from_env(saved.get("password_env"))
+            pw = _conns.password(saved)
         except RuntimeError as e:
             raise HTTPException(400, str(e))
     with db() as c:

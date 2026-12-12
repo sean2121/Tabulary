@@ -6,7 +6,8 @@
     <label>Type <select name="kind" onchange="var p=this.form.elements.port,d=this.selectedOptions[0].dataset.port;if(d&&(!p.value||p.dataset.auto===p.value)){p.value=d}p.dataset.auto=d||''">{% for k, lbl, ok in kinds %}<option value="{{ k }}" data-port="{{ ports.get(k, '') }}" {{ '' if ok else 'disabled' }} {{ 'selected' if conn and conn.kind == k }}>{{ lbl }}</option>{% endfor %}</select></label>
     <label>Host <input name="host" value="{{ conn.host if conn else 'localhost' }}"></label>
     <label>Port <input name="port" value="{{ conn.port if conn else 5432 }}" data-auto="{{ '' if conn else 5432 }}" inputmode="numeric"></label>
-    <label>Database <input name="dbname" value="{{ conn.dbname if conn else '' }}"></label>
+    <label>Database <input name="dbname" value="{{ conn.dbname if conn else '' }}">
+      <small>DuckDB: the path of the file, e.g. /duckdb/sales.duckdb; host, user and password stay empty</small></label>
     <label>User <input name="user" value="{{ conn.user if conn else '' }}"></label>
     <label>Password env var <input name="password_env" value="{{ conn.password_env or '' if conn else '' }}" placeholder="e.g. BUO_PW_CRM" spellcheck="false">
       <small>{% if conn and conn.password_env %}{{ '✓ set in the server environment' if pw_set else '✕ not set: add it to .env and restart' }}{% else %}name of the variable in .env that holds the password{% endif %}</small></label>

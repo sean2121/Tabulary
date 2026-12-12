@@ -74,9 +74,16 @@ def conninfo(c: dict) -> str:
     return " ".join(kind + [f"{k}={_q(c[k])}" for k in ("host", "port", "dbname", "user") if c.get(k) not in (None, "")])
 
 
+def password(c: dict) -> str | None:
+    """The connection's password from its environment variable; None for a database that has none (a DuckDB file)."""
+    if not DB.DIALECTS.get(c.get("kind") or "postgresql", DB.DIALECTS["postgresql"]).needs_password:
+        return None
+    return E.password_from_env(c.get("password_env"))
+
+
 def pg_env(c: dict, **extra: str) -> dict[str, str]:
     """Child-process environment carrying the connection's password as PGPASSWORD."""
-    return E.pg_env(E.password_from_env(c.get("password_env")), **extra)
+    return E.pg_env(password(c), **extra)
 
 
 def get(conn_id: str) -> dict:
@@ -94,7 +101,7 @@ def list_all() -> list[dict]:
 
 def _query(c: dict, sql: str) -> list[dict]:
     try:
-        return DB.records(conninfo(c), sql, E.password_from_env(c.get("password_env")), timeout_s=15)
+        return DB.records(conninfo(c), sql, password(c), timeout_s=15)
     except ValueError as e:
         raise RuntimeError(str(e) or "connection failed") from None
 
@@ -114,11 +121,8 @@ def tables(c: dict, schema: str) -> list[dict]:
         FROM information_schema.tables t WHERE t.table_schema = {lit} ORDER BY 1""")
     est = {}
     try:  # row estimates are not in the standard catalog
-        if DB.dialect(conninfo(c)).kind == "postgresql":
-            est = {r["name"]: r["n"] for r in _query(c, f"""SELECT cl.relname AS name, CASE WHEN cl.reltuples < 0 THEN NULL ELSE cl.reltuples::bigint END AS n
-                FROM pg_class cl JOIN pg_namespace n ON n.oid = cl.relnamespace WHERE n.nspname = {lit}""")}
-        else:
-            est = {r["name"]: r["n"] for r in _query(c, f"SELECT table_name AS name, table_rows AS n FROM information_schema.tables WHERE table_schema = {lit}")}
+        sql = DB.dialect(conninfo(c)).row_estimates(lit)
+        est = {r["name"]: r["n"] for r in _query(c, sql)} if sql else {}
     except RuntimeError:
         pass
     for r in rows:
@@ -172,7 +176,7 @@ def ui_tables(request: Request, conn_id: str, schema_name: str):
 
 
 def _form_conn(conn_id: str, name: str, kind: str, host: str, port: str, dbname: str, user: str, password_env: str) -> dict:
-    return {"id": conn_id or None, "name": name.strip() or f"{dbname}@{host}", "kind": kind, "host": host.strip(), "port": int(port or (DB.DIALECTS[kind].default_port if kind in DB.DIALECTS else 5432)),
+    return {"id": conn_id or None, "name": name.strip() or (f"{dbname}@{host}" if host.strip() else dbname.strip().rsplit("/", 1)[-1]), "kind": kind, "host": host.strip(), "port": int(port or (DB.DIALECTS[kind].default_port if kind in DB.DIALECTS else 5432)),
             "dbname": dbname.strip(), "user": user.strip(), "password_env": password_env.strip()}
 
 

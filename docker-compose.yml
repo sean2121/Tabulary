@@ -42,6 +42,7 @@ services:
       - "host.docker.internal:host-gateway"
     volumes:
       - appdata:/app/data
+      - ${DUCKDB_DIR:-./duckdb}:/duckdb:ro   # DuckDB files to connect to: a connection names /duckdb/<file>
 
 volumes:
   pgdata:

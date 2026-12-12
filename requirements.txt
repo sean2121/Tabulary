@@ -12,3 +12,5 @@ sqlalchemy==2.1.10
 psycopg[binary]==3.3.10
 pymysql==1.2.4
 cryptography==51.0.1  # MySQL 8 password authentication (pymysql)
+duckdb==2.0.1
+duckdb-engine==0.17.0

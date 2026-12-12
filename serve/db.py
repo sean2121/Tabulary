@@ -7,6 +7,7 @@ A database is addressed by a connection string of key=value pairs without a pass
 
     host=db.example port=5432 dbname=sales user=reader                 (PostgreSQL: no kind needed)
     kind=mysql host=db.example port=3306 dbname=sales user=reader
+    kind=duckdb dbname=/duckdb/sales.duckdb                            (DuckDB: the path of the file, nothing else)
 
 The password travels separately (environment variable DB_PASSWORD or PGPASSWORD of the process, or an argument),
 never inside the string, a command line or a log.
@@ -38,6 +39,20 @@ class Dialect:
     jdbc_driver = ""         # for Ontop
     quote_char = '"'
     system_schemas: tuple[str, ...] = ()
+    needs_password = True
+    escape_percent = True    # the driver reads % as a placeholder marker even without parameters
+    ontop_bootstrap = True   # False: Ontop's bootstrap does not see the tables; serve/direct_mapping.py writes the mapping
+
+    def default_schema(self, kv: dict) -> str:
+        return "public"
+
+    def url(self, kv: dict, password: str | None) -> URL:
+        return URL.create(self.driver, username=kv.get("user") or None, password=password, host=kv.get("host", "localhost"),
+                          port=int(kv.get("port") or self.default_port), database=kv.get("dbname") or None)
+
+    def row_estimates(self, schema_literal: str) -> str | None:
+        """SQL giving (name, n): estimated rows per table of a schema. None when the catalog has none."""
+        return None
 
     def q(self, ident: str) -> str:
         return self.quote_char + ident.replace(self.quote_char, self.quote_char * 2) + self.quote_char
@@ -85,6 +100,10 @@ class Postgres(Dialect):
     def bool_minmax(self, col):
         return f"bool_and({col})", f"bool_or({col})"
 
+    def row_estimates(self, schema_literal):
+        return ("SELECT cl.relname AS name, CASE WHEN cl.reltuples < 0 THEN NULL ELSE cl.reltuples::bigint END AS n "
+                f"FROM pg_class cl JOIN pg_namespace n ON n.oid = cl.relnamespace WHERE n.nspname = {schema_literal}")
+
     def schemas(self, kv):
         return ("SELECT table_schema AS name, COUNT(*) AS tables FROM information_schema.tables "
                 "WHERE table_schema NOT IN ('pg_catalog','information_schema') AND table_schema NOT LIKE 'pg_toast%' GROUP BY 1 ORDER BY 1")
@@ -116,12 +135,53 @@ class MySQL(Dialect):
         if readonly:
             c.exec_driver_sql("SET SESSION TRANSACTION READ ONLY")
 
+    def default_schema(self, kv):
+        return kv.get("dbname", "")
+
+    def row_estimates(self, schema_literal):
+        return f"SELECT table_name AS name, table_rows AS n FROM information_schema.tables WHERE table_schema = {schema_literal}"
+
     def schemas(self, kv):
         lit = "'" + str(kv.get("dbname", "")).replace("'", "''") + "'"
         return f"SELECT table_schema AS name, COUNT(*) AS tables FROM information_schema.tables WHERE table_schema = {lit} GROUP BY table_schema"
 
 
-DIALECTS: dict[str, Dialect] = {d.kind: d for d in (Postgres(), MySQL())}
+class DuckDB(Dialect):
+    """A DuckDB file, addressed by its path in dbname; no host, user or password. Always opened read-only, so the
+    application and Ontop can read it at the same time, and with access to other files and the network switched off:
+    a query can reach the tables of this file and nothing else on the machine."""
+    kind, label, driver, default_port, jdbc_driver = "duckdb", "DuckDB (file)", "duckdb", 0, "org.duckdb.DuckDBDriver"
+    system_schemas = ("information_schema", "pg_catalog")
+    needs_password, escape_percent, ontop_bootstrap = False, False, False
+
+    def txt(self, expr: str) -> str:
+        return f"CAST({expr} AS VARCHAR)"
+
+    def default_schema(self, kv):
+        return "main"
+
+    def url(self, kv, password):
+        return URL.create(self.driver, database=kv.get("dbname") or "")
+
+    def jdbc_url(self, kv: dict) -> str:
+        return f"jdbc:duckdb:{kv.get('dbname', '')};access_mode=READ_ONLY"
+
+    def connect_args(self, connect_timeout):
+        return {"read_only": True}
+
+    def session(self, c, schema, timeout_s, readonly):
+        c.exec_driver_sql("SET enable_external_access = false")
+        c.exec_driver_sql("SET lock_configuration = true")
+
+    def row_estimates(self, schema_literal):
+        return f"SELECT table_name AS name, estimated_size AS n FROM duckdb_tables() WHERE schema_name = {schema_literal}"
+
+    def schemas(self, kv):
+        return ("SELECT table_schema AS name, COUNT(*) AS tables FROM information_schema.tables "
+                "WHERE table_schema NOT IN ('information_schema','pg_catalog') AND table_catalog = current_database() GROUP BY 1 ORDER BY 1")
+
+
+DIALECTS: dict[str, Dialect] = {d.kind: d for d in (Postgres(), MySQL(), DuckDB())}
 ALIASES = {"postgres": "postgresql", "pg": "postgresql", "mariadb": "mysql"}
 
 
@@ -155,8 +215,7 @@ def connect(conninfo: str, password: str | None = None, schema: str | None = Non
     """A connection inside one transaction that is rolled back at the end: nothing here ever writes."""
     kv = parse(conninfo)
     d = dialect(kv)
-    url = URL.create(d.driver, username=kv.get("user") or None, password=password if password is not None else default_password(),
-                     host=kv.get("host", "localhost"), port=int(kv.get("port") or d.default_port), database=kv.get("dbname") or None)
+    url = d.url(kv, password if password is not None else default_password())
     engine = create_engine(url, poolclass=NullPool, connect_args=d.connect_args(connect_timeout))
     try:
         with engine.connect() as c:
@@ -205,7 +264,7 @@ def query(conninfo: str, sql: str, password: str | None = None, schema: str | No
         with connect(conninfo, password, schema, timeout_s) as c:
             # the statement as written, no bind parameters: ':' is plain SQL, and '%' is doubled because the drivers
             # (psycopg, PyMySQL) still read it as a placeholder marker, which broke LIKE '%x%'
-            res = c.exec_driver_sql(sql.replace("%", "%%"))
+            res = c.exec_driver_sql(sql.replace("%", "%%") if dialect(conninfo).escape_percent else sql)
             cols = [str(k) for k in res.keys()]
             rows = res.fetchmany(max_rows) if max_rows else res.fetchall()
             return cols, [[cell(v) for v in r] for r in rows]

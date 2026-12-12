@@ -77,7 +77,7 @@ def _in_schema(source: str, schema: str | None) -> bool:
     if qualified:
         return qualified.group(2) == schema
     # unqualified: the connection's default schema. PostgreSQL: public. MySQL (backticks): the connected database, the only one we scan.
-    return schema == "public" or bool(re.search(r"FROM\s+`", source))
+    return schema in ("public", "main") or bool(re.search(r"FROM\s+`", source))  # main: DuckDB
 
 
 def parse_obda(path: Path, schema: str | None = None) -> list[dict]:
