@@ -21,8 +21,9 @@ Demo databases are registered on first start. Settings are described in `.env.ex
    values all exist in another table's primary key becomes a proposed relation.
 2. **Draft** – the LLM names and describes classes, properties and relations, and proposes subclasses
    selected by a column value (`party_role_code = 'PH'` → `Policyholder`).
-3. **Review** – approve, edit or reject each term; add relations and metrics by hand; or tell the LLM what
-   the schema does not say ("PH is the policyholder, AG the agent").
+3. **Review** – approve, edit or reject each term; add subclasses, relations and metrics by hand; or tell the
+   LLM what the schema does not say ("PH is the policyholder, AG the agent"). Look at a class's rows, link a
+   term to another vocabulary by IRI, and try questions in the UI through the same tools an MCP client gets.
 4. **Export** – `v1.ttl` (OWL) and `v1.obda` (Ontop mapping, convertible to R2RML).
 5. **Serve** – an MCP server gives an LLM client the reviewed vocabulary, SPARQL and read-only SQL.
 

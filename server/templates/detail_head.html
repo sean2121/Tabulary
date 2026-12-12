@@ -2,16 +2,19 @@
 <form id="ctx" onsubmit="return false"><input type="hidden" name="view_status" value="{{ status }}"><input type="hidden" name="view_table" value="{{ table }}"></form>
   <div class="detail-head">
     <div><span class="title">{{ current.class_name }}</span> {% if current.shared %}<span class="muted">proposals that span several tables</span>{% else %}<code>{{ table|lower }}</code>{% endif %}</div>
+    <div class="head-acts">
     {% if counts.get('review', 0) %}
     <form hx-post="/ui/drafts/{{ d.id }}/tables/{{ table }}/approve-all" hx-target="#panel" hx-swap="outerHTML" style="margin:0">
       <input type="hidden" name="status" value="{{ status }}"><button class="btn primary">✓ Approve all {{ counts.get('review', 0) }} in review</button>
     </form>
     {% endif %}
+    </div>
   </div>
   <nav class="tabbar">
     {% for s in ['all','review','auto','approved','rejected','pruned'] %}
     {% set n = counts.get(s, 0) if s != 'all' else counts.values()|sum %}
     <a class="{{ 'on' if s == status else '' }}{{ ' warn' if s == 'review' and n else '' }}" href="#" hx-get="/ui/drafts/{{ d.id }}/panel?status={{ s }}&table={{ table }}" hx-target="#panel" hx-swap="outerHTML">{{ s }}<span class="n">{{ n }}</span></a>
     {% endfor %}
+    {% if not current.shared %}<a class="{{ 'on' if status == 'instances' else '' }}" href="#" hx-get="/ui/drafts/{{ d.id }}/panel?status=instances&table={{ table }}" hx-target="#panel" hx-swap="outerHTML" title="Rows of {{ table|lower }}, read from the database">Instances</a>{% endif %}
   </nav>
 </div>

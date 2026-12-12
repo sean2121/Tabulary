@@ -3,7 +3,7 @@
 {% set total = classes|sum(attribute='total') %}{% set todo = classes|sum(attribute='review') %}
 <div class="dhdr">
   <div>
-    <div class="eyebrow">Draft <b>{{ d.id[:8] }}</b> · {{ d.provider }} · profile {{ d.stats_level }}{% if d.domain %} · {{ d.domain }}{% endif %} · {{ (d.created_at or '')[:10] }}</div>
+    <div class="eyebrow">Draft <b>{{ d.id[:8] }}</b> · {{ d.provider }} · profile {{ d.stats_level }}{% if d.domain %} · {{ d.domain }}{% endif %} · {{ (d.created_at or '')[:10] }}{% if d.instructions %} · <span title="Instructions given to the LLM: {{ d.instructions }}">with instructions</span>{% endif %}</div>
     <h2>{{ (d.conninfo or 'Draft').rsplit(' (', 1)[0] }}<small class="muted">{{ d.schema_name }}</small></h2>
   </div>
   {% if d.status == 'done' %}
@@ -27,21 +27,33 @@
 <details><summary class="muted">Full error</summary><pre>{{ d.error }}</pre></details>
 </article>
 {% else %}
-<div class="md">
+<div class="md{{ ' with-chat' if current and not current.shared and not graph and not chat_view else '' }}">
 {% include "class_list.html" %}
-{% if graph %}{% include "graph.html" %}{% else %}
+{% if graph %}{% include "graph.html" %}{% elif chat_view %}{% include "chat.html" %}{% else %}
 <div class="detail">
   {% if current %}
   {% include "detail_head.html" %}
-  {% with draft_id=d.id, table=table, target=None, history=ask_history %}{% include "ask_box.html" %}{% endwith %}
+  {% if link_note %}<p class="linknote">{{ link_note }}</p>{% endif %}
+  {% if instances %}
+  {% if instances.error %}<p class="bad">✕ {{ instances.error }}</p>
+  {% elif not instances.rows %}<p class="empty">No rows in <code>{{ table|lower }}</code>.</p>
+  {% else %}
+  <div class="instwrap"><table class="inst">
+    <thead><tr>{% for c in instances.columns %}<th>{{ c.name }}{% if c.pk %}<span class="ty key" title="primary key">PK</span>{% endif %}</th>{% endfor %}</tr></thead>
+    <tbody>{% for r in instances.rows %}<tr>{% for v in r %}<td title="{{ v }}">{{ v }}</td>{% endfor %}</tr>{% endfor %}</tbody>
+  </table></div>
+  <p class="muted instnote">{% if instances.truncated %}First {{ instances.limit }} rows{% else %}{{ instances.rows|length }} row{{ '' if instances.rows|length == 1 else 's' }}{% endif %} of <code>{{ table|lower }}</code>, read from the database just now.</p>
+  {% endif %}
+  {% else %}
   {% if items %}
   <table class="rv">
-  <colgroup><col style="width:12.5rem"><col style="width:8.5rem"><col><col style="width:5.2rem"><col style="width:7rem"></colgroup>
+  <colgroup><col style="width:12.5rem"><col style="width:8.5rem"><col><col style="width:5.2rem"><col style="width:8.9rem"></colgroup>
+  <thead><tr><th>Database</th><th>Type</th><th><div class="nldh"><span>Name</span><span>Label</span><span>Description</span></div></th><th>Status</th><th></th></tr></thead>
   {% set ns = namespace(g=None) %}
   {% set groups = {'class': 'Class', 'superclass': 'Proposed superclasses', 'subclass': 'Subclasses (by value)', 'dtprop': 'Datatype properties', 'objprop': 'Object properties', 'metric': 'Metrics'} %}
   {% for it in items %}
   {% if groups[it.kind] != ns.g %}{% set ns.g = groups[it.kind] %}
-  <tr class="sec"><th>{{ ns.g }} <span class="n">{{ items|selectattr('kind', 'equalto', it.kind)|list|length }}</span></th><th>{{ {'dtprop': 'Type', 'objprop': 'Range', 'metric': 'Now'}.get(it.kind, '') }}</th><th>Name / label / description{{ ' / expression' if it.kind == 'metric' else '' }}</th><th>Status</th><th></th></tr>
+  <tr class="sec"><th colspan="5">{{ ns.g }}<span class="n">{{ items|selectattr('kind', 'equalto', it.kind)|list|length }}</span></th></tr>
   {% endif %}
   {% include "draft_row.html" %}
   {% endfor %}
@@ -49,8 +61,30 @@
   {% else %}
   <p class="empty">Nothing in “{{ status }}” for this class.</p>
   {% endif %}
+  {% if not current.shared and sub_columns %}
+  <details class="addmetric"{% if subclass_error %} open{% endif %}>
+    <summary>+ Add a subclass</summary>
+    <form hx-post="/ui/drafts/{{ d.id }}/tables/{{ table }}/subclasses" hx-target="#panel" hx-swap="outerHTML">
+      <input type="hidden" name="status" value="{{ status }}">
+      <p class="muted">The {{ current.class_name }} rows where one column holds one value, as a class of their own (storage_class = FROZEN → FrozenProduct). Choose the column, then one of its values; the value must occur in the database.</p>
+      <div class="am-grid rel">
+        <label>Column <select name="column" required hx-get="/ui/drafts/{{ d.id }}/tables/{{ table }}/values" hx-target="#sub-vals" hx-swap="innerHTML" hx-trigger="change{% if subclass_form and subclass_form.column %}, load{% endif %}">
+          <option value="">Choose a column</option>
+          {% for c in sub_columns %}<option value="{{ c }}"{% if subclass_form and subclass_form.column == c %} selected{% endif %}>{{ c }}</option>{% endfor %}
+        </select></label>
+        <label>Value <input name="value" list="sub-vals" placeholder="FROZEN" value="{{ subclass_form.value if subclass_form else '' }}" spellcheck="false" autocomplete="off" required></label>
+        <label>Name <input name="name" placeholder="FrozenProduct" value="{{ subclass_form.name if subclass_form else '' }}" spellcheck="false" required></label>
+        <label>Label <input name="label" placeholder="Frozen product" value="{{ subclass_form.label if subclass_form else '' }}"></label>
+      </div>
+      <label>Description <input name="comment" placeholder="A product that must be stored frozen." value="{{ subclass_form.comment if subclass_form else '' }}"></label>
+      <datalist id="sub-vals"></datalist>
+      {% if subclass_error %}<p class="bad">✕ {{ subclass_error }}</p>{% endif %}
+      <button type="submit" class="btn primary">Check and add</button>
+    </form>
+  </details>
+  {% endif %}
   {% if not current.shared and relatable and relatable.columns %}
-  <details class="addmetric"{% if relation_error %} open{% endif %}>
+  <details class="addmetric{% if sub_columns %} next{% endif %}"{% if relation_error %} open{% endif %}>
     <summary>+ Add a relation</summary>
     <form hx-post="/ui/drafts/{{ d.id }}/tables/{{ table }}/relations" hx-target="#panel" hx-swap="outerHTML">
       <input type="hidden" name="status" value="{{ status }}">
@@ -72,6 +106,17 @@
   </details>
   {% endif %}
   {% if not current.shared %}
+  <details class="addmetric next"{% if link_error %} open{% endif %}>
+    <summary>+ Suggest links to schema.org</summary>
+    <form hx-post="/ui/drafts/{{ d.id }}/tables/{{ table }}/links" hx-target="#panel" hx-swap="outerHTML" hx-disabled-elt="find button">
+      <input type="hidden" name="status" value="{{ status }}">
+      <p class="muted">A link says that a term of {{ current.class_name }} means the same as a term defined elsewhere, by its IRI. To link one term to any vocabulary, use the link button on its row and type the IRI. Here the LLM proposes schema.org links for all terms of this class; they wait on their rows for your approval.</p>
+      {% if link_error %}<p class="bad">✕ {{ link_error }}</p>{% endif %}
+      <button type="submit" class="btn primary">Suggest links</button>
+    </form>
+  </details>
+  {% endif %}
+  {% if not current.shared %}
   <details class="addmetric{% if relatable and relatable.columns %} next{% endif %}"{% if metric_error %} open{% endif %}>
     <summary>+ Add a metric</summary>
     <form hx-post="/ui/drafts/{{ d.id }}/tables/{{ table }}/metrics" hx-target="#panel" hx-swap="outerHTML">
@@ -89,7 +134,14 @@
   </details>
   {% endif %}
   {% endif %}
+  {% endif %}
 </div>
+{% if current and not current.shared %}
+<aside class="chatcol">
+  <div class="chat-title">Ask the LLM <span class="muted">about {{ current.class_name }}</span></div>
+  {% with draft_id=d.id, table=table, target=None, history=ask_history %}{% include "ask_box.html" %}{% endwith %}
+</aside>
+{% endif %}
 {% endif %}
 </div>
 {% endif %}

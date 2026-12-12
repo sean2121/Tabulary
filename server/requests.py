@@ -7,6 +7,7 @@ Operations the LLM may propose (nothing else is accepted):
   add_value_subclass   add a subclass of the table's class selected by a column value (WHERE column = value)
   add_relation         add an object property the database has no foreign key for
   add_metric           add a named calculation over the table's rows (server/metrics.py); checked against the database
+  query                answer a question about the data: one read-only SELECT, run here; the result is shown, nothing changes
 Applied changes count as approved. Every request and its outcome is kept as history.
 """
 from __future__ import annotations
@@ -20,9 +21,13 @@ import uuid
 from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse
 
+from serve import context as CTX
+from serve import db as DB
+from serve import sql as S
 from server import drafts as D
 from server import metrics as M
 from server import relations as R
+from server import subclasses as SC
 
 router = APIRouter()
 templates = D.templates
@@ -52,6 +57,11 @@ Allowed operations:
   columns, unqualified, PostgreSQL syntax: no SELECT, FROM, WHERE or GROUP BY (the client adds those). Guard divisions
   with NULLIF(..., 0). Ratios divide totals: SUM(a) / NULLIF(SUM(b), 0), never AVG(a / b), unless the steward says so.
   Metric name is lowerCamelCase (grossMarginPct), the label is what the business calls it ("Gross Margin %").
+- query: when the steward asks a question about the data instead of asking for an edit ("which suppliers deliver to
+  Seattle stores?", "how many open claims?"), answer with ONE read-only SELECT in the SQL dialect named in the prompt.
+  It may join any table of the whole schema given below; use the table and column names exactly as listed there, and
+  the formula of a metric where the question is about one. Give readable column aliases. A question gets a query and
+  no other operation; say in "message" what the query returns, not the answer itself (you have not seen the result).
 Refer to existing items only by the ids given (i1, i2, ...). Never invent columns or items. If the request cannot be done
 with these operations, return no operations and say why in "message".
 Output raw JSON only:
@@ -60,7 +70,10 @@ Output raw JSON only:
                 {"op": "reject", "item": "i4", "reason": "..."},
                 {"op": "add_value_subclass", "column": "...", "value": "...", "class_name": "...", "label": "...", "comment": "..."},
                 {"op": "add_relation", "columns": ["..."], "ref_table": "...", "ref_columns": ["..."], "property_name": "...", "label": "...", "comment": "..."},
-                {"op": "add_metric", "name": "...", "label": "...", "comment": "...", "expression": "..."}]}"""
+                {"op": "add_metric", "name": "...", "label": "...", "comment": "...", "expression": "..."},
+                {"op": "query", "sql": "SELECT ..."}]}"""
+
+QUERY_ROWS = 50
 
 NAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")
 
@@ -80,7 +93,7 @@ def _table_columns(draft_id: str, table: str) -> list[dict]:
 def _run(req_id: str) -> None:
     with D.db() as c:
         r = dict(c.execute("SELECT * FROM draft_requests WHERE id=?", (req_id,)).fetchone())
-        d = dict(c.execute("SELECT provider FROM drafts WHERE id=?", (r["draft_id"],)).fetchone())
+        d = dict(c.execute("SELECT provider, instructions FROM drafts WHERE id=?", (r["draft_id"],)).fetchone())
     try:
         el.set_provider(d["provider"])
         items = D.list_items(r["draft_id"], None, r["table_name"])
@@ -97,19 +110,51 @@ def _run(req_id: str) -> None:
         cat = _catalog(r["draft_id"])
         others = [f"  - {t['name']} ({', '.join(t['pk']) or 'no primary key'})" for t in cat if t["name"].upper() != r["table_name"].upper()]
         prompt = "\n".join([f"Table: {r['table_name'].lower()}", "Columns:", *cols, "", "Other tables (primary key columns):", *others, "", "Draft items:", *lines, "",
+                            *_schema_for_questions(r["draft_id"]),
+                            *([f"Standing instructions for this draft (they apply to names, labels and descriptions you write): {d['instructions']}", ""] if d.get("instructions") else []),
                             f"The request is about item {target}." if target else "The request is about this table.",
                             "Steward's request:", r["comment"]])
-        with el.PROVIDER_LOCK:
-            el.set_provider(d["provider"])
-            out = dmp.llm_json(SYSTEM, prompt)
-        ops = _validate(out.get("operations") or [], short, cols_of=[c["name"] for c in _table_columns(r["draft_id"], r["table_name"])], catalog=cat,
-                        draft_id=r["draft_id"], table=r["table_name"])
+
+        def ask(p: str) -> tuple[dict, list[dict]]:
+            with el.PROVIDER_LOCK:
+                el.set_provider(d["provider"])
+                o = dmp.llm_json(SYSTEM, p)
+            return o, _validate(o.get("operations") or [], short, cols_of=[c["name"] for c in _table_columns(r["draft_id"], r["table_name"])], catalog=cat,
+                                draft_id=r["draft_id"], table=r["table_name"])
+
+        out, ops = ask(prompt)
+        failed = next((op for op in ops if op["op"] == "query" and op.get("error")), None)
+        if failed:  # one more try with the database's message
+            out, ops = ask(prompt + f"\n\nYour previous query failed:\n{failed['sql']}\nDatabase message: {failed['error']}\nCorrect it.")
+        status = "answered" if ops and all(op["op"] == "query" for op in ops) else "proposed"  # an answer has nothing to apply
         with D.db() as c:
-            c.execute("UPDATE draft_requests SET status='proposed', message=?, operations=? WHERE id=?",
-                      (out.get("message", ""), json.dumps(ops, ensure_ascii=False), req_id))
+            c.execute("UPDATE draft_requests SET status=?, message=?, operations=? WHERE id=?",
+                      (status, out.get("message", ""), json.dumps(ops, ensure_ascii=False), req_id))
     except Exception:  # noqa: BLE001
         with D.db() as c:
             c.execute("UPDATE draft_requests SET status='failed', error=? WHERE id=?", (traceback.format_exc()[-2000:], req_id))
+
+
+def _schema_for_questions(draft_id: str) -> list[str]:
+    """The whole draft as the MCP server describes it for SQL, so a question may span tables. Empty if it cannot be built."""
+    try:
+        conninfo, _, _ = M._connection(draft_id)
+        model, dm = CTX.load(draft_id)
+        return [f"SQL dialect for queries: {DB.dialect(conninfo).label}", "Whole schema (for questions about the data):",
+                CTX.describe(model, dm, CTX.draft_info(draft_id), "full"), ""]
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def _query(draft_id: str, sql: str) -> dict:
+    entry = {"op": "query", "sql": sql.strip()}
+    try:
+        conninfo, env, schema = M._connection(draft_id)
+        res = S.run(conninfo, sql, schema, limit=QUERY_ROWS, env=env)
+        entry.update(columns=res["columns"], rows=res["rows"], truncated=res["truncated"])
+    except ValueError as e:
+        entry["error"] = str(e).strip().splitlines()[0] if str(e).strip() else "the database rejected the query"
+    return entry
 
 
 def _validate(ops: list[dict], short: dict, cols_of: list[str], catalog: list[dict] | None = None, draft_id: str | None = None, table: str | None = None) -> list[dict]:
@@ -151,6 +196,8 @@ def _validate(ops: list[dict], short: dict, cols_of: list[str], catalog: list[di
                 continue
             good.append({"op": kind, "columns": cols, "ref_table": ref["name"], "ref_columns": rcols, "property_name": op["property_name"],
                          "label": op.get("label", ""), "comment": op.get("comment", "")})
+        elif kind == "query" and draft_id and str(op.get("sql", "")).strip():
+            good.append(_query(draft_id, str(op["sql"])))
         elif kind == "add_metric" and draft_id and table:
             # a formula that does not run is shown to the steward with the database's message instead of being dropped silently
             entry = {"op": kind, "name": str(op.get("name", "")), "label": op.get("label", ""), "comment": op.get("comment", ""), "expression": str(op.get("expression", ""))}
@@ -181,19 +228,7 @@ def _apply(req: dict) -> None:
             elif op["op"] == "reject":
                 c.execute("UPDATE draft_items SET status='rejected', decided_at=? WHERE id=? AND draft_id=?", (D.now(), op["item_id"], req["draft_id"]))
             elif op["op"] == "add_value_subclass":
-                key = f"{table}={op['value']}"
-                parent_name = model["classes"].get(table, {}).get("name", table)
-                model["classes"][key] = {"name": op["class_name"], "label": op["label"], "comment": op["comment"], "parent": table,
-                                         "kind": "value_subclass", "filter": [op["column"].upper(), op["value"]], "confidence": None}
-                existing = c.execute("SELECT id FROM draft_items WHERE draft_id=? AND key=?", (req["draft_id"], key)).fetchone()
-                detail = json.dumps({"kind": "value subclass", "where": f"{op['column'].upper()} = '{op['value']}'", "parent": parent_name, "source": "steward request"})
-                if existing:
-                    c.execute("UPDATE draft_items SET name=?, label=?, comment=?, detail=?, status='approved', decided_name=NULL, decided_label=NULL, decided_comment=NULL, decided_at=? WHERE id=?",
-                              (op["class_name"], op["label"], op["comment"], detail, D.now(), existing["id"]))
-                else:
-                    c.execute("INSERT INTO draft_items VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                              (str(uuid.uuid4()), req["draft_id"], "subclass", table, key, json.dumps({"class": key}), op["class_name"], op["label"], op["comment"],
-                               None, detail, "approved", None, None, None, D.now()))
+                SC.insert(c, model, req["draft_id"], table, op["column"], op["value"], op["class_name"], op["label"], op["comment"], "steward request")
             elif op["op"] == "add_relation":
                 # an object property the database has no foreign key for; write_obda builds the target IRI from these columns
                 R.insert(c, model, req["draft_id"], table, op["columns"], op["ref_table"], op["ref_columns"], op["property_name"], op["label"], op["comment"],
@@ -209,7 +244,7 @@ def _apply(req: dict) -> None:
 
 def _box_ctx(draft_id: str, table: str, item_id: str | None = None) -> dict:
     with D.db() as c:
-        hist = [dict(r) for r in c.execute("SELECT * FROM draft_requests WHERE draft_id=? AND table_name=? ORDER BY created_at DESC LIMIT 8", (draft_id, table))]
+        hist = [dict(r) for r in c.execute("SELECT * FROM draft_requests WHERE draft_id=? AND table_name=? ORDER BY created_at DESC LIMIT 30", (draft_id, table))]
         it = c.execute("SELECT id, key FROM draft_items WHERE id=?", (item_id,)).fetchone() if item_id else None
     for h in hist:
         h["ops"] = json.loads(h["operations"] or "[]")

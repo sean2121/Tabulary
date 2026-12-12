@@ -42,6 +42,12 @@ from server import metrics as _metrics  # noqa: E402  (named calculations attach
 app.include_router(_metrics.router)
 from server import relations as _relations  # noqa: E402  (relations added by hand)
 app.include_router(_relations.router)
+from server import subclasses as _subs  # noqa: E402  (subclasses added by hand)
+app.include_router(_subs.router)
+from server import links as _links  # noqa: E402  (links to schema.org)
+app.include_router(_links.router)
+from server import chat as _chat  # noqa: E402  (ask the data from the UI through the MCP tools)
+app.include_router(_chat.router)
 from serve import mcp_http as _mcp  # noqa: E402  (MCP over HTTP: the reviewed vocabulary + read-only SQL for LLM clients)
 app.include_router(_mcp.router)
 

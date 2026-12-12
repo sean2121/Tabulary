@@ -35,6 +35,7 @@
     <label>Profile <select name="stats_level"><option value="none">none: schema only</option><option value="counts" selected>counts: counts only (external LLM)</option><option value="values">values: also top values (in-house LLM)</option></select></label>
     <label>Business domain hint <input name="domain" placeholder="optional, e.g. P&amp;C insurance"></label>
   </div>
+  <label>Instructions for the LLM <textarea name="instructions" rows="2" maxlength="2000" placeholder="optional: how you want the draft written, e.g. “labels and descriptions in Japanese”, “keep the column name as the property name”, “our stores are called branches”"></textarea></label>
   {% include "conn_tables.html" %}
   <button type="submit">Create draft from this schema</button>
 </form>

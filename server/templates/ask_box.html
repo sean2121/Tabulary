@@ -1,12 +1,18 @@
 <div id="askbox" class="askbox">
-  <form hx-post="/ui/drafts/{{ draft_id }}/ask" hx-target="#askbox" hx-swap="outerHTML">
+  <div class="chat-msgs">
+    {% for h in history|reverse %}{% include "ask_request.html" %}{% else %}
+    <p class="chat-empty">Tell the LLM what the schema does not say (“status: 1 = open, 2 = closed”, “rename to …”), or ask about the data (“which suppliers deliver to Seattle stores?”).</p>
+    {% endfor %}
+  </div>
+  <form class="composer" hx-post="/ui/drafts/{{ draft_id }}/ask" hx-target="#askbox" hx-swap="outerHTML">
     <input type="hidden" name="table" value="{{ table }}">
     <input type="hidden" name="item_id" value="{{ target.id if target else '' }}">
-    <div class="ask-row">
-      <span class="ask-about">Ask the LLM · {% if target %}<code>{{ target.key|lower }}</code> <a href="#" hx-get="/ui/drafts/{{ draft_id }}/ask?table={{ table }}" hx-target="#askbox" hx-swap="outerHTML" title="Ask about the whole table">✕</a>{% else %}this class{% endif %}</span>
-      <textarea name="comment" rows="1" placeholder="Tell it what the schema does not say: “status: 1 = open, 2 = closed”, “store_id refers to the location”, “rename to …”"></textarea>
-      <button type="submit">Ask</button>
+    {% if target %}<div class="ask-about">about <code>{{ target.key|lower }}</code> <a href="#" hx-get="/ui/drafts/{{ draft_id }}/ask?table={{ table }}" hx-target="#askbox" hx-swap="outerHTML" title="Ask about the whole class">✕</a></div>{% endif %}
+    <div class="composer-row">
+      <textarea name="comment" rows="1" placeholder="Message the LLM" required
+                onkeydown="if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); if (this.value.trim()) this.form.requestSubmit(); }"></textarea>
+      <button type="submit" class="send" title="Send (Enter)" aria-label="Send">↑</button>
     </div>
   </form>
-  {% for h in history %}{% include "ask_request.html" %}{% endfor %}
+  <script>chatBottom()</script>
 </div>

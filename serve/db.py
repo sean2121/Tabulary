@@ -203,7 +203,9 @@ def query(conninfo: str, sql: str, password: str | None = None, schema: str | No
     """Run one statement read-only and return (column names, rows as text). Raises ValueError with the database's message."""
     try:
         with connect(conninfo, password, schema, timeout_s) as c:
-            res = c.exec_driver_sql(sql)  # the statement as written: no bind parameters, so ':' and '%' are plain SQL
+            # the statement as written, no bind parameters: ':' is plain SQL, and '%' is doubled because the drivers
+            # (psycopg, PyMySQL) still read it as a placeholder marker, which broke LIKE '%x%'
+            res = c.exec_driver_sql(sql.replace("%", "%%"))
             cols = [str(k) for k in res.keys()]
             rows = res.fetchmany(max_rows) if max_rows else res.fetchall()
             return cols, [[cell(v) for v in r] for r in rows]

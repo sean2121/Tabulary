@@ -132,7 +132,7 @@ def ensure(draft_id: str, stamp: str, conninfo: str, password: str | None, ttl: 
             env["ONTOP_DB_PASSWORD"] = password
         cmd = ["bash", "./ontop", "endpoint", "-m", str(wd / "v1.obda"), "-t", str(wd / "v1.ttl"),
                "--db-url", jdbc_url(conninfo), "--db-user", db_user(conninfo), "--db-driver", DB.jdbc(conninfo)[2],
-               "--port", str(port), "--disable-portal-page"]
+               "--port", str(port), "--disable-portal-page", "--dev"]  # --dev: /ontop/reformulate, to show the SQL behind a query
         with log.open("w") as lf:
             proc = subprocess.Popen(cmd, cwd=home, env=env, stdout=lf, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
         (wd / "endpoint.pid").write_text(str(proc.pid))
@@ -223,6 +223,17 @@ def run(url: str, query: str, limit: int = 100, timeout_s: int = 60) -> dict:
     cols = res["head"]["vars"]
     rows = [[_term(b.get(v)) for v in cols] for b in res["results"]["bindings"]]
     return {"columns": cols, "rows": rows[:limit], "truncated": len(rows) > limit}
+
+
+def reformulate(url: str, query: str, timeout_s: int = 30) -> str:
+    """What Ontop makes of a SPARQL query before it reaches the database (its plan, with the SQL inside). Raises ValueError."""
+    prefixes, _, body = check(query)
+    final = f"{prefixes}\n{body}"
+    try:
+        with urllib.request.urlopen(url.rsplit("/sparql", 1)[0] + "/ontop/reformulate?query=" + urllib.parse.quote(final), timeout=timeout_s) as r:
+            return r.read().decode("utf-8", "replace")
+    except Exception as e:  # noqa: BLE001
+        raise ValueError(f"no SQL available: {e}") from None
 
 
 def _term(t: dict | None) -> str:

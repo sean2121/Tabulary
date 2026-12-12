@@ -1,12 +1,26 @@
 <div class="req req-{{ h.status }}" id="r-{{ h.id }}"{% if h.status == 'pending' %} hx-get="/ui/requests/{{ h.id }}" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
-  <div class="req-head"><span class="req-q">“{{ h.comment }}”</span> <span class="req-st">{{ h.status }}</span></div>
-  {% if h.status == 'pending' %}<progress></progress>
+  <div class="bubble-user">{{ h.comment }}</div>
+  <div class="bubble-llm">
+  {% if h.status == 'pending' %}<span class="typing"><i></i><i></i><i></i></span>
   {% elif h.status == 'failed' %}<p class="bad">{{ (h.error or '').strip().splitlines()[-1] }}</p>
   {% else %}
   {% if h.message %}<p class="req-msg">{{ h.message }}</p>{% endif %}
-  {% if h.ops %}
+  {% for op in h.ops if op.op == 'query' %}
+  <details class="q-sql"><summary class="muted">SQL</summary><pre>{{ op.sql }}</pre></details>
+  {% if op.error %}<p class="bad">✕ {{ op.error }}</p>
+  {% elif not op.rows %}<p class="muted">0 rows.</p>
+  {% else %}
+  <div class="instwrap q-res"><table class="inst">
+    <thead><tr>{% for c in op.columns %}<th>{{ c }}</th>{% endfor %}</tr></thead>
+    <tbody>{% for r in op.rows %}<tr>{% for v in r %}<td title="{{ v }}">{{ v }}</td>{% endfor %}</tr>{% endfor %}</tbody>
+  </table></div>
+  <p class="muted instnote">{% if op.truncated %}First {{ op.rows|length }} rows.{% else %}{{ op.rows|length }} row{{ '' if op.rows|length == 1 else 's' }}.{% endif %}</p>
+  {% endif %}
+  {% endfor %}
+  {% set edits = h.ops|rejectattr('op', 'equalto', 'query')|list %}
+  {% if edits %}
   <table class="diff">
-    {% for op in h.ops %}
+    {% for op in edits %}
     {% if op.op == 'update' %}
     <tr><td class="op">update</td><td><code>{{ op.db }}</code></td>
       <td>{% for f in ['name','label','comment'] %}{% if op.before[f] != op.after[f] %}<div><span class="f">{{ f }}</span> <del>{{ op.before[f] }}</del> → <ins>{{ op.after[f] }}</ins></div>{% endif %}{% endfor %}</td></tr>
@@ -23,12 +37,15 @@
     {% endif %}
     {% endfor %}
   </table>
-  {% else %}<p class="muted">No changes proposed.</p>{% endif %}
-  {% if h.status == 'proposed' and h.ops %}
+  {% elif not h.ops %}<p class="muted">No changes proposed.</p>{% endif %}
+  {% if h.status == 'proposed' and edits %}
   <div class="req-actions">
     <button class="ib ok" style="width:auto;padding:0 .7rem" hx-post="/ui/requests/{{ h.id }}/apply" hx-target="#panel" hx-swap="outerHTML">✓ Apply</button>
     <button class="ib ng" style="width:auto;padding:0 .7rem" hx-post="/ui/requests/{{ h.id }}/discard" hx-target="#panel" hx-swap="outerHTML">✕ Discard</button>
   </div>
   {% endif %}
   {% endif %}
+  {% if h.status in ['applied', 'discarded'] %}<div class="req-st">{{ h.status }}</div>{% endif %}
+  </div>
+  {% if h.status != 'pending' %}<script>chatBottom()</script>{% endif %}
 </div>

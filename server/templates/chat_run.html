@@ -1,0 +1,27 @@
+<section class="turn turn-{{ h.status }}" id="c-{{ h.id }}"{% if h.status == 'running' %} hx-get="/ui/chats/{{ h.id }}" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
+  <div class="bubble-user">{{ h.question }}</div>
+  <div class="turn-body">
+    {% if h.status == 'running' %}<span class="typing"><i></i><i></i><i></i></span>
+    {% elif h.status == 'failed' %}<p class="bad">{{ (h.error or '').strip().splitlines()[-1] }}</p>
+    {% else %}<p class="chat-answer">{{ h.answer }}</p>{% endif %}
+    {% for s in h.steps if s.tool != 'describe_schema' %}
+    <div class="tcall">
+      <div class="tcall-head"><code>{{ s.tool }}</code>{% if s.error %} <span class="bad">error</span>{% elif s.table %} <span class="muted">{{ s.table.note.strip('()') or (s.table.rows|length ~ ' rows') }}</span>{% endif %}</div>
+      {% if s.table and s.table.rows %}
+      <div class="instwrap q-res"><table class="inst">
+        <thead><tr>{% for c in s.table.columns %}<th>{{ c }}</th>{% endfor %}</tr></thead>
+        <tbody>{% for r in s.table.rows %}<tr>{% for v in r %}<td title="{{ v }}">{{ v }}</td>{% endfor %}</tr>{% endfor %}</tbody>
+      </table></div>
+      {% elif s.error %}<p class="bad">{{ s.result }}</p>
+      {% else %}<p class="muted">{{ s.result }}</p>{% endif %}
+      <div class="tcall-src">
+      {% if s.query %}<details><summary>{{ s.lang }} the LLM wrote</summary><pre>{{ s.query }}</pre></details>{% elif s.arguments %}<details><summary>Arguments</summary><pre>{{ s.arguments|tojson }}</pre></details>{% endif %}
+      {% if s.sql %}<details><summary>SQL run on the database</summary><pre>{{ s.sql }}</pre></details>{% endif %}
+      </div>
+    </div>
+    {% endfor %}
+    {% set n = h.steps|selectattr('tool', 'equalto', 'describe_schema')|list|length %}
+    {% if n %}<div class="tcall-note muted">read the vocabulary first (<code>describe_schema</code>{{ ' × ' ~ n if n > 1 else '' }})</div>{% endif %}
+  </div>
+  <script>chatBottom()</script>
+</section>

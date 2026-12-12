@@ -27,6 +27,8 @@ _cache: dict[str, tuple[str, Server]] = {}  # draft id -> (version stamp, server
 class _NoDraft(Server):
     """Answers initialize / tools/list before any draft exists, so a client can connect to a fresh stack."""
 
+    conninfo = None  # the tool list names the SQL dialect; without a draft it is left blank
+
     def __init__(self) -> None:  # noqa: D107  (no model to load)
         pass
 

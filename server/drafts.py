@@ -71,7 +71,7 @@ with db() as _c:
           status TEXT, decided_name TEXT, decided_label TEXT, decided_comment TEXT, decided_at TEXT);
         """
     )
-    for _col in ("progress_done INTEGER", "progress_total INTEGER", "connection_id TEXT"):
+    for _col in ("progress_done INTEGER", "progress_total INTEGER", "connection_id TEXT", "instructions TEXT"):
         try:
             _c.execute(f"ALTER TABLE drafts ADD COLUMN {_col}")
         except sqlite3.OperationalError:
@@ -99,6 +99,15 @@ def _jdbc_props(conninfo: str, password: str | None) -> str:
 def _set_step(draft_id: str, step: str, done: int | None = None, total: int | None = None) -> None:
     with db() as c:
         c.execute("UPDATE drafts SET step=?, progress_done=?, progress_total=? WHERE id=?", (step, done, total, draft_id))
+
+
+def prompt_hint(domain: str | None, instructions: str | None) -> str | None:
+    """What the drafting prompts get on their "Domain:" line: the domain, then the steward's own wishes for this draft."""
+    wishes = " ".join((instructions or "").split())
+    if not wishes:
+        return domain or None
+    return (f"{domain or '(infer from the schema)'}\nSteward's instructions for this draft (follow them for names, labels and descriptions where they do not "
+            f"contradict the output format; names stay identifiers of letters, digits and underscore): {wishes}")
 
 
 def run_draft(draft_id: str, conninfo: str, password: str | None, schema: str, provider: str, stats_level: str, domain: str | None, ns: str) -> None:
@@ -302,6 +311,10 @@ def export(draft_id: str, what: str) -> str:
         p = Path(td) / what
         if what == "v1.ttl":
             dmp.write_ttl(final, p)
+            from server import links  # imports this module
+            with db() as c:
+                ns = c.execute("SELECT ns FROM drafts WHERE id=?", (draft_id,)).fetchone()["ns"]
+            p.write_text(p.read_text() + links.triples(draft_id, ns))
         else:
             with db() as c:
                 ns = c.execute("SELECT ns FROM drafts WHERE id=?", (draft_id,)).fetchone()["ns"]
@@ -319,6 +332,7 @@ class DraftIn(BaseModel):
     provider: str = "deepseek"
     stats_level: str = "counts"  # none | counts (external LLM) | values (in-house LLM)
     domain: str | None = None
+    instructions: str | None = None  # the steward's wishes for the LLM: naming style, language of labels, what to emphasise
     ns: str = "http://example.org/ontology/v1/"
 
 
@@ -338,9 +352,9 @@ def create_draft(body: DraftIn) -> dict:
         except RuntimeError as e:
             raise HTTPException(400, str(e))
     with db() as c:
-        c.execute("INSERT INTO drafts (id,status,created_at,step,conninfo,connection_id,schema_name,provider,stats_level,domain,ns) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-                  (did, "running", now(), "queued", shown, body.connection_id, body.schema_name, body.provider, body.stats_level, body.domain, body.ns))
-    threading.Thread(target=run_draft, args=(did, ci, pw, body.schema_name, body.provider, body.stats_level, body.domain, body.ns), daemon=True).start()
+        c.execute("INSERT INTO drafts (id,status,created_at,step,conninfo,connection_id,schema_name,provider,stats_level,domain,ns,instructions) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                  (did, "running", now(), "queued", shown, body.connection_id, body.schema_name, body.provider, body.stats_level, body.domain, body.ns, (body.instructions or "").strip()[:2000] or None))
+    threading.Thread(target=run_draft, args=(did, ci, pw, body.schema_name, body.provider, body.stats_level, prompt_hint(body.domain, body.instructions), body.ns), daemon=True).start()
     return {"id": did, "status": "running"}
 
 
@@ -353,7 +367,7 @@ def list_drafts() -> list[dict]:
 @router.get("/api/drafts/{draft_id}")
 def get_draft(draft_id: str) -> dict:
     with db() as c:
-        r = c.execute("SELECT id,status,created_at,finished_at,step,progress_done,progress_total,conninfo,schema_name,provider,stats_level,domain,ns,summary,error FROM drafts WHERE id=?", (draft_id,)).fetchone()
+        r = c.execute("SELECT id,status,created_at,finished_at,step,progress_done,progress_total,conninfo,schema_name,provider,stats_level,domain,ns,summary,error,instructions FROM drafts WHERE id=?", (draft_id,)).fetchone()
     if not r:
         raise HTTPException(404)
     return dict(r)
@@ -381,7 +395,8 @@ def list_items(draft_id: str, status: str | None = None, table: str | None = Non
         if d["kind"] == "dtprop":
             d["col"] = cols.get(_first_column(d))  # database type and key flags, shown next to the column
     out.sort(key=lambda d: (d["table_name"], _KIND_RANK.get(d["kind"], 3), (cols.get(_first_column(d)) or {}).get("pos", 10**6)))  # stable: ties keep the key order
-    return out
+    from server import links  # imports this module
+    return links.attach(out)
 
 
 _KIND_RANK = {"class": 0, "subclass": 1, "dtprop": 2, "metric": 4}
@@ -451,7 +466,8 @@ def _decide(item_id: str, decision: str, name, label, comment, expression: str |
         d["detail"] = json.loads(d["detail"]) if d["detail"] else {}
         if d["kind"] == "dtprop":
             d["col"] = _columns(d["draft_id"]).get(_first_column(d))
-        return d
+    from server import links  # imports this module
+    return links.attach([d])[0]
 
 
 @router.get("/api/drafts/{draft_id}/v1.ttl", response_class=PlainTextResponse)
@@ -534,6 +550,10 @@ def _panel_ctx(draft_id: str, status: str, table: str | None, view: str | None =
     if d["status"] == "done" and view == "graph":
         ctx["classes"], ctx["graph"], ctx["table"] = _class_list(draft_id), _graph(draft_id), None
         return ctx
+    if d["status"] == "done" and view == "chat":
+        from server import chat  # imports this module
+        ctx["classes"], ctx["chat_view"], ctx["chat"], ctx["table"] = _class_list(draft_id), True, chat.history(draft_id), None
+        return ctx
     if d["status"] == "done":
         classes = _class_list(draft_id)
         if not table or table not in {x["table"] for x in classes}:
@@ -543,13 +563,21 @@ def _panel_ctx(draft_id: str, status: str, table: str | None, view: str | None =
         with db() as c:
             try:
                 ctx["ask_history"] = [dict(r, ops=json.loads(r["operations"] or "[]")) for r in c.execute(
-                    "SELECT * FROM draft_requests WHERE draft_id=? AND table_name=? ORDER BY created_at DESC LIMIT 8", (draft_id, table))]
+                    "SELECT * FROM draft_requests WHERE draft_id=? AND table_name=? ORDER BY created_at DESC LIMIT 30", (draft_id, table))]
             except sqlite3.OperationalError:
                 ctx["ask_history"] = []
-        ctx["items"] = list_items(draft_id, None if status == "all" else status, table)
+        if status == "instances" and (not ctx["current"] or ctx["current"]["shared"]):
+            status = ctx["status"] = "all"  # shared proposals have no table of their own
+        if status == "instances":
+            from server import instances  # imports this module
+            ctx["instances"] = instances.rows(draft_id, table)
+        else:
+            ctx["items"] = list_items(draft_id, None if status == "all" else status, table)
         if table:
             from server import relations  # imports this module
             ctx["relatable"] = relations.targets(draft_id, table)
+            from server import subclasses  # imports this module
+            ctx["sub_columns"] = subclasses.columns(draft_id, table)
         with db() as c:
             ctx["counts"] = {r["status"]: r["n"] for r in c.execute(
                 "SELECT status, COUNT(*) n FROM draft_items WHERE draft_id=? AND table_name=? GROUP BY status", (draft_id, table))}
@@ -574,10 +602,10 @@ def ui_models(provider: str = "deepseek"):
 
 @router.post("/ui/drafts", response_class=HTMLResponse)
 def ui_create(request: Request, connection_id: str = Form(""), conninfo: str = Form(DEFAULT_CONNINFO), schema_name: str = Form("public"), provider: str = Form("deepseek"),
-              model: str = Form(""), stats_level: str = Form("counts"), domain: str = Form("")):
+              model: str = Form(""), stats_level: str = Form("counts"), domain: str = Form(""), instructions: str = Form("")):
     if model:
         provider = f"{provider}:{model}"
-    d = create_draft(DraftIn(connection_id=connection_id or None, conninfo=conninfo, schema_name=schema_name, provider=provider, stats_level=stats_level, domain=domain or None))
+    d = create_draft(DraftIn(connection_id=connection_id or None, conninfo=conninfo, schema_name=schema_name, provider=provider, stats_level=stats_level, domain=domain or None, instructions=instructions or None))
     if request.headers.get("HX-Request"):
         resp = templates.TemplateResponse(request, "draft_panel.html", _panel_ctx(d["id"], "all", None))
         resp.headers["HX-Push-Url"] = f"/ui/drafts/{d['id']}"

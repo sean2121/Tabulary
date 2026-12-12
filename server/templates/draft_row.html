@@ -22,6 +22,15 @@
       <textarea class="comment" name="comment" rows="1" placeholder="Description" {% if it.status in ['approved','rejected'] %}readonly{% endif %}>{{ it.decided_comment if it.decided_comment is not none else it.comment }}</textarea>
       {% if it.kind == 'metric' %}<input class="expr" name="expression" value="{{ it.detail.expression }}" spellcheck="false" title="SQL aggregate expression over {{ it.table_name|lower }}; checked against the database when you approve" {% if it.status in ['approved','rejected'] %}readonly{% endif %}>{% endif %}
     </form>
+    {% if it.links or link_form %}<div class="links">{% for l in it.links %}
+      <span class="lk lk-{{ l.status }}" title="{{ l.uri }} · {{ 'same concept' if l.match == 'exact' else 'related concept' }}{{ '' if l.status == 'approved' else ' (proposed)' }}{{ ' · ' ~ l.reason if l.reason else '' }}">{{ '=' if l.match == 'exact' else '≈' }} <a href="{{ l.uri }}" target="_blank" rel="noopener">{{ l.short }}</a>{% if l.status == 'review' %}<button type="button" class="ib ok" hx-post="/ui/links/{{ l.id }}/approve" hx-target="#i-{{ it.id }}" hx-swap="outerHTML" title="Approve this link">✓</button>{% endif %}<button type="button" class="ib ng" hx-post="/ui/links/{{ l.id }}/reject" hx-target="#i-{{ it.id }}" hx-swap="outerHTML" title="{{ 'Reject this link' if l.status == 'review' else 'Remove this link' }}">✕</button></span>
+    {% endfor %}</div>{% endif %}
+    <form class="linkform" id="lf-{{ it.id }}"{% if not link_form %} hidden{% endif %} hx-post="/ui/draft-items/{{ it.id }}/links" hx-target="#i-{{ it.id }}" hx-swap="outerHTML">
+      <select name="match" title="How close the two terms are"><option value="exact"{% if not link_form or link_form.match == 'exact' %} selected{% endif %}>= same as</option><option value="close"{% if link_form and link_form.match == 'close' %} selected{% endif %}>≈ related to</option></select>
+      <input name="uri" type="text" placeholder="IRI of the term, e.g. https://schema.org/Product" value="{{ link_form.uri if link_form else '' }}" spellcheck="false" autocomplete="off" required>
+      <button type="submit" class="btn">Link</button>
+      {% if link_error %}<span class="bad">✕ {{ link_error }}</span>{% endif %}
+    </form>
     {% set reads = it.detail.reads_as if it.detail.reads_as and (not it.decided_name or it.decided_name == it.name) else none %}
     {% if it.detail.members or it.detail.pruned_because or it.detail.technical or it.detail.inferred or it.detail.checked or reads %}<div class="note">
       {% if reads %}<span class="reads">“{{ reads }}”</span>{% if it.detail.inferred %}<br>{% endif %}{% endif %}
@@ -34,7 +43,8 @@
   </td>
   <td class="stat"><span class="st st-{{ it.status }}" title="LLM confidence {{ '%.2f'|format(it.confidence) if it.confidence is not none else 'not given' }}">{{ it.status }}</span>{% if it.confidence is not none and it.confidence < 0.9 %}<br><small class="muted" title="LLM confidence">conf {{ '%.2f'|format(it.confidence) }}</small>{% endif %}</td>
   <td class="acts">
-    <button type="button" class="ib ask" title="Ask the LLM about this row" hx-get="/ui/drafts/{{ it.draft_id }}/ask?table={{ it.table_name }}&item={{ it.id }}" hx-target="#askbox" hx-swap="outerHTML" onclick="document.getElementById('askbox').scrollIntoView({block:'nearest'})"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z"/></svg></button>
+    <button type="button" class="ib ask" title="Ask the LLM about this row" hx-get="/ui/drafts/{{ it.draft_id }}/ask?table={{ it.table_name }}&item={{ it.id }}" hx-target="#askbox" hx-swap="outerHTML" hx-on::after-request="document.querySelector('#askbox textarea').focus()" ><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z"/></svg></button>
+<button type="button" class="ib" title="Link this term to a term defined elsewhere (by IRI)" onclick="const f = document.getElementById('lf-{{ it.id }}'); f.hidden = !f.hidden; if (!f.hidden) f.querySelector('input').focus()"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M6.8 9.2a2.6 2.6 0 0 0 3.7 0l2.2-2.2a2.6 2.6 0 0 0-3.7-3.7l-.9.9"/><path d="M9.2 6.8a2.6 2.6 0 0 0-3.7 0L3.3 9a2.6 2.6 0 0 0 3.7 3.7l.9-.9"/></svg></button>
     {% if it.status in ['approved','rejected'] %}
     <button type="button" class="ib undo" hx-post="/ui/draft-items/{{ it.id }}/decision" hx-include="#f-{{ it.id }}, #ctx" hx-target="#i-{{ it.id }}" hx-swap="outerHTML" hx-vals='{% raw %}{"decision": "reset"}{% endraw %}' title="Undo">↶</button>
     {% else %}
