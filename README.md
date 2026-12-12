@@ -1,6 +1,6 @@
 # Bottom-up Ontology
 
-Draft an OWL ontology from a PostgreSQL database with an LLM, review it in a web UI, and query the live
+Draft an OWL ontology from a PostgreSQL or MySQL database with an LLM, review it in a web UI, and query the live
 database with SPARQL through [Ontop](https://ontop-vkg.org/).
 
 ![Review screen](docs/review.png)
@@ -46,7 +46,7 @@ Tools: `describe_schema`, `sparql`, `query_sql`, `distinct_values`. The latest f
 
 ## Limits
 
-- PostgreSQL only.
+- PostgreSQL and MySQL / MariaDB only (others need a dialect entry in `serve/db.py` and a JDBC driver).
 - No authentication on the web UI or the MCP endpoint: keep it on a trusted network.
 - A metric cannot span several tables.
 - Early-stage, single-author project.

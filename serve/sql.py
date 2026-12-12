@@ -1,19 +1,19 @@
 """Read-only SQL execution for the serve layer.
 
 Defence in depth: the statement is checked before it is sent (one SELECT/WITH statement, no write keywords), and it
-runs inside a READ ONLY transaction with a statement timeout and a row cap. Results come back from psql as CSV.
+runs inside a READ ONLY transaction with a statement timeout and a row cap (serve/db.py), on any supported database.
 """
 from __future__ import annotations
 
-import csv
-import io
 import re
-import subprocess
+
+from serve import db as DB
 
 FORBIDDEN = re.compile(
     r"\b(insert|update|delete|merge|drop|alter|create|truncate|grant|revoke|copy|vacuum|analyze|call|do|lock|"
     r"refresh|cluster|reindex|comment|listen|notify|set|reset|show|begin|commit|rollback|savepoint|prepare|execute|"
-    r"deallocate|discard|load|security|pg_sleep|pg_read_file|pg_read_binary_file|pg_ls_dir|lo_import|lo_export|dblink)\b",
+    r"deallocate|discard|load|security|pg_sleep|pg_read_file|pg_read_binary_file|pg_ls_dir|lo_import|lo_export|dblink|"
+    r"into|outfile|dumpfile|load_file|sleep|benchmark|handler|use|kill|flush|rename|replace)\b",
     re.IGNORECASE,
 )
 
@@ -35,6 +35,8 @@ def check(sql: str) -> str:
     # ignore keywords inside string literals and quoted identifiers
     bare = re.sub(r"'(?:[^']|'')*'", "''", s)
     bare = re.sub(r'"[^"]*"', '""', bare)
+    bare = re.sub(r"`[^`]*`", "``", bare)
+    bare = re.sub(r"\breplace\s*\(", "(", bare, flags=re.IGNORECASE)  # the string function, not the MySQL statement
     m = FORBIDDEN.search(bare)
     if m:
         raise ValueError(f"forbidden keyword in statement: {m.group(0)}")
@@ -43,22 +45,11 @@ def check(sql: str) -> str:
 
 def run(conninfo: str, sql: str, schema: str = "public", limit: int = 100, timeout_s: int = 15, env: dict | None = None) -> dict:
     """Execute a checked SELECT and return {"columns": [...], "rows": [[...]], "truncated": bool}.
-    conninfo carries no password; env (with PGPASSWORD) is the child-process environment."""
+    conninfo carries no password; env is a child-process style environment holding it (DB_PASSWORD or PGPASSWORD)."""
     s = check(sql)
     limit = max(1, min(int(limit), 1000))
-    wrapped = f"SELECT * FROM ({s}) AS tabulary_q LIMIT {limit + 1}"
-    cmd = ["psql", conninfo, "-q", "--csv", "--single-transaction", "-v", "ON_ERROR_STOP=1",
-           "-c", "SET TRANSACTION READ ONLY",
-           "-c", f"SET LOCAL statement_timeout = '{int(timeout_s) * 1000}ms'",
-           "-c", f'SET LOCAL search_path TO "{schema}", public',
-           "-c", wrapped]
-    r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout_s + 10, env=env)
-    if r.returncode != 0:
-        raise ValueError(r.stderr.strip() or "query failed")
-    rows = list(csv.reader(io.StringIO(r.stdout)))
-    cols, data = (rows[0], rows[1:]) if rows else ([], [])
-    truncated = len(data) > limit
-    return {"columns": cols, "rows": data[:limit], "truncated": truncated}
+    cols, data = DB.query(conninfo, f"SELECT * FROM ({s}) AS buo_q LIMIT {limit + 1}", DB.password_of(env), schema, timeout_s, max_rows=limit + 1)
+    return {"columns": cols, "rows": data[:limit], "truncated": len(data) > limit}
 
 
 def to_markdown(res: dict, limit: int) -> str:

@@ -44,7 +44,7 @@ def _pk_cols(dm: dict, tu: str) -> list[str]:
 
 def _tbl(dm: dict, tu: str) -> str:
     """Unquoted table name for prose and JOIN conditions (the last component of the SQL name)."""
-    return dm[tu]["sql_name"].rsplit(".", 1)[-1].strip('"') if tu in dm else tu.lower()
+    return dm[tu]["sql_name"].rsplit(".", 1)[-1].strip('"`') if tu in dm else tu.lower()
 
 
 def _colname(dm: dict, tu: str, col: str) -> str:
@@ -78,9 +78,12 @@ def describe(model: dict, dm: dict, info: dict, detail: str = "full") -> str:
         return " (unreviewed)" if x.get("unreviewed") else ""
 
     schema = info.get("schema_name") or "public"
+    mysql = any((t.get("sql_name") or "").startswith("`") for t in dm.values())  # the bootstrap quotes MySQL names with backticks
+    where = (f"MySQL database \"{schema}\" (write MySQL SQL; identifiers may be quoted with double quotes or backticks)" if mysql
+             else f"PostgreSQL schema \"{schema}\"")
     L = [f"# Business vocabulary: {info.get('domain') or schema} (Bottom-up Ontology draft {info['id'][:8]})", "",
-         f"PostgreSQL schema \"{schema}\". Use the SQL table and column names given in parentheses in queries; "
-         "the search_path is set to this schema so unqualified table names work. Business names (CamelCase) are "
+         f"{where}. Use the SQL table and column names given in parentheses in queries; "
+         "unqualified table names work. Business names (CamelCase) are "
          "for understanding, not SQL identifiers.", ""]
     if detail == "summary":
         L.append("## Classes")

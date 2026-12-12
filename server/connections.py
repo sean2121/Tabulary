@@ -1,16 +1,13 @@
 """Saved database connections (a Sequel Pro-style favorites list) and a small schema / table browser.
 
 A connection stores the name of the environment variable holding its password (password_env), not the password.
-Values live in .env (see server/env.py); psql receives them as PGPASSWORD, never on the command line.
-Only PostgreSQL is supported for now; extraction (scan/extract_pg.py) and Ontop's JDBC driver are Postgres-specific.
+Values live in .env (see server/env.py) and are handed to the database driver in-process, never on a command line.
+Supported databases are the ones serve/db.py knows; each also needs its JDBC driver in the Ontop image.
 """
 from __future__ import annotations
 
-import csv
-import io
 import os
 import sqlite3
-import subprocess
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -19,6 +16,7 @@ from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
 
+from serve import db as DB
 from server import env as E
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -26,7 +24,8 @@ DB_PATH = Path(os.environ.get("BUO_DATA_DIR", os.environ.get("TABULARY_DATA_DIR"
 templates = Jinja2Templates(directory=str(ROOT / "server" / "templates"))
 router = APIRouter()
 
-KINDS = [("postgresql", "PostgreSQL", True), ("mysql", "MySQL (not yet)", False), ("sqlserver", "SQL Server (not yet)", False), ("oracle", "Oracle (not yet)", False)]
+KINDS = [(d.kind, d.label, True) for d in DB.DIALECTS.values()] + [("sqlserver", "SQL Server (not yet)", False), ("oracle", "Oracle (not yet)", False)]
+PORTS = {d.kind: d.default_port for d in DB.DIALECTS.values()}
 _DEMO_HOST, _DEMO_PORT = os.environ.get("DEMO_DB_HOST", "localhost"), int(os.environ.get("DEMO_DB_PORT", "5433"))
 SEED = [  # demo databases from docker-compose.yml, registered on first start
     {"name": "Insurance demo", "host": _DEMO_HOST, "port": _DEMO_PORT, "dbname": "tabulary", "user": "tabulary", "password_env": "DEMO_DB_PASSWORD"},
@@ -68,8 +67,10 @@ def _q(v) -> str:
 
 
 def conninfo(c: dict) -> str:
-    """libpq connection string for a saved connection (values quoted). No password: see pg_env()."""
-    return " ".join(f"{k}={_q(c[k])}" for k in ("host", "port", "dbname", "user") if c.get(k) not in (None, ""))
+    """Connection string for a saved connection (key=value, values quoted; see serve/db.py). No password: see pg_env().
+    PostgreSQL carries no kind, so strings stored with earlier drafts stay valid."""
+    kind = [] if (c.get("kind") or "postgresql") == "postgresql" else [f"kind={c['kind']}"]
+    return " ".join(kind + [f"{k}={_q(c[k])}" for k in ("host", "port", "dbname", "user") if c.get(k) not in (None, "")])
 
 
 def pg_env(c: dict, **extra: str) -> dict[str, str]:
@@ -90,44 +91,53 @@ def list_all() -> list[dict]:
         return [dict(r) for r in c.execute("SELECT id,name,kind,host,port,dbname,user,password_env FROM connections ORDER BY name")]
 
 
-def _psql(c: dict, sql: str) -> list[dict]:
-    r = subprocess.run(["psql", conninfo(c), "--csv", "-v", "ON_ERROR_STOP=1", "-c", sql], capture_output=True, text=True, timeout=15,
-                       env=pg_env(c, PGCONNECT_TIMEOUT="5"))
-    if r.returncode != 0:
-        raise RuntimeError((r.stderr or "connection failed").strip().splitlines()[-1])
-    return list(csv.DictReader(io.StringIO(r.stdout)))
+def _query(c: dict, sql: str) -> list[dict]:
+    try:
+        return DB.records(conninfo(c), sql, E.password_from_env(c.get("password_env")), timeout_s=15)
+    except ValueError as e:
+        raise RuntimeError(str(e) or "connection failed") from None
 
 
 def schemas(c: dict) -> list[dict]:
-    return _psql(c, """SELECT table_schema AS name, COUNT(*) AS tables FROM information_schema.tables
-        WHERE table_schema NOT IN ('pg_catalog','information_schema') AND table_schema NOT LIKE 'pg_toast%'
-        GROUP BY 1 ORDER BY 1""")
+    ci = conninfo(c)
+    return _query(c, DB.dialect(ci).schemas(DB.parse(ci)))
 
 
 def tables(c: dict, schema: str) -> list[dict]:
+    """Tables and views of a schema with their column, key and (estimated) row counts, from information_schema."""
     lit = "'" + schema.replace("'", "''") + "'"
-    return _psql(c, f"""SELECT cl.relname AS name,
-            CASE cl.relkind WHEN 'v' THEN 'view' ELSE 'table' END AS kind,
-            (SELECT COUNT(*) FROM information_schema.columns ic WHERE ic.table_schema = n.nspname AND ic.table_name = cl.relname) AS columns,
-            CASE WHEN cl.reltuples < 0 THEN NULL ELSE cl.reltuples::bigint END AS est_rows,
-            (SELECT COUNT(*) FROM pg_constraint k WHERE k.conrelid = cl.oid AND k.contype = 'f') AS fks,
-            EXISTS (SELECT 1 FROM pg_constraint k WHERE k.conrelid = cl.oid AND k.contype = 'p') AS has_pk
-        FROM pg_class cl JOIN pg_namespace n ON n.oid = cl.relnamespace
-        WHERE n.nspname = {lit} AND cl.relkind IN ('r','p','v') ORDER BY 1""")
+    rows = _query(c, f"""SELECT t.table_name AS name, CASE t.table_type WHEN 'VIEW' THEN 'view' ELSE 'table' END AS kind,
+            (SELECT COUNT(*) FROM information_schema.columns ic WHERE ic.table_schema = t.table_schema AND ic.table_name = t.table_name) AS columns,
+            (SELECT COUNT(*) FROM information_schema.table_constraints k WHERE k.table_schema = t.table_schema AND k.table_name = t.table_name AND k.constraint_type = 'FOREIGN KEY') AS fks,
+            (SELECT COUNT(*) FROM information_schema.table_constraints k WHERE k.table_schema = t.table_schema AND k.table_name = t.table_name AND k.constraint_type = 'PRIMARY KEY') AS has_pk
+        FROM information_schema.tables t WHERE t.table_schema = {lit} ORDER BY 1""")
+    est = {}
+    try:  # row estimates are not in the standard catalog
+        if DB.dialect(conninfo(c)).kind == "postgresql":
+            est = {r["name"]: r["n"] for r in _query(c, f"""SELECT cl.relname AS name, CASE WHEN cl.reltuples < 0 THEN NULL ELSE cl.reltuples::bigint END AS n
+                FROM pg_class cl JOIN pg_namespace n ON n.oid = cl.relnamespace WHERE n.nspname = {lit}""")}
+        else:
+            est = {r["name"]: r["n"] for r in _query(c, f"SELECT table_name AS name, table_rows AS n FROM information_schema.tables WHERE table_schema = {lit}")}
+    except RuntimeError:
+        pass
+    for r in rows:
+        r["est_rows"] = est.get(r["name"]) or None
+        r["has_pk"] = "t" if str(r["has_pk"]) not in ("0", "", "f") else "f"
+    return rows
 
 
 def home_ctx(conn_id: str | None = None, schema: str | None = None) -> dict:
     """Context for the connection area of the home page."""
     conns = list_all()
     sel = next((x for x in conns if x["id"] == conn_id), conns[0] if conns else None)
-    ctx = {"connections": conns, "conn": None, "kinds": KINDS, "schemas": [], "schema": None, "tables": [], "conn_error": None}
+    ctx = {"connections": conns, "conn": None, "kinds": KINDS, "ports": PORTS, "schemas": [], "schema": None, "tables": [], "conn_error": None}
     if sel:
         ctx.update(_detail_ctx(get(sel["id"]), schema))
     return ctx
 
 
 def _detail_ctx(c: dict, schema: str | None = None) -> dict:
-    ctx = {"conn": {k: v for k, v in c.items() if k != "password"}, "kinds": KINDS, "schemas": [], "schema": None, "tables": [], "conn_error": None,
+    ctx = {"conn": {k: v for k, v in c.items() if k != "password"}, "kinds": KINDS, "ports": PORTS, "schemas": [], "schema": None, "tables": [], "conn_error": None,
            "pw_set": bool(c.get("password_env")) and c["password_env"] in os.environ}
     try:
         ctx["schemas"] = schemas(c)
@@ -135,7 +145,7 @@ def _detail_ctx(c: dict, schema: str | None = None) -> dict:
         ctx["conn_error"] = str(e)
         return ctx
     names = [s["name"] for s in ctx["schemas"]]
-    ctx["schema"] = schema if schema in names else ("public" if "public" in names else (names[0] if names else None))
+    ctx["schema"] = schema if schema in names else ("public" if "public" in names else (names[0] if names else None))  # MySQL: its one database
     if ctx["schema"]:
         ctx["tables"] = tables(c, ctx["schema"])
     return ctx
@@ -146,7 +156,7 @@ def _detail_ctx(c: dict, schema: str | None = None) -> dict:
 
 @router.get("/ui/connections/new", response_class=HTMLResponse)
 def ui_new(request: Request):
-    return templates.TemplateResponse(request, "conn_detail.html", {"conn": None, "kinds": KINDS, "connections": list_all(), "oob": True})
+    return templates.TemplateResponse(request, "conn_detail.html", {"conn": None, "kinds": KINDS, "ports": PORTS, "connections": list_all(), "oob": True})
 
 
 @router.get("/ui/connections/{conn_id}", response_class=HTMLResponse)
@@ -161,15 +171,15 @@ def ui_tables(request: Request, conn_id: str, schema_name: str):
 
 
 def _form_conn(conn_id: str, name: str, kind: str, host: str, port: str, dbname: str, user: str, password_env: str) -> dict:
-    return {"id": conn_id or None, "name": name.strip() or f"{dbname}@{host}", "kind": kind, "host": host.strip(), "port": int(port or 5432),
+    return {"id": conn_id or None, "name": name.strip() or f"{dbname}@{host}", "kind": kind, "host": host.strip(), "port": int(port or (DB.DIALECTS[kind].default_port if kind in DB.DIALECTS else 5432)),
             "dbname": dbname.strip(), "user": user.strip(), "password_env": password_env.strip()}
 
 
 @router.post("/ui/connections/test", response_class=HTMLResponse)
 def ui_test(conn_id: str = Form(""), name: str = Form(""), kind: str = Form("postgresql"), host: str = Form(""), port: str = Form("5432"),
             dbname: str = Form(""), user: str = Form(""), password_env: str = Form("")):
-    if kind != "postgresql":
-        return HTMLResponse('<span id="testresult" class="bad">Only PostgreSQL is supported for now.</span>')
+    if kind not in DB.DIALECTS:
+        return HTMLResponse('<span id="testresult" class="bad">This database type is not supported yet.</span>')
     c = _form_conn(conn_id, name, kind, host, port, dbname, user, password_env)
     try:
         ss = schemas(c)

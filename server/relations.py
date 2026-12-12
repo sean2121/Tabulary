@@ -18,6 +18,7 @@ import uuid
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse
 
+from serve import db as DB
 from serve import sql as S
 from server import drafts as D
 from server import metrics as M
@@ -52,10 +53,10 @@ def targets(draft_id: str, table: str) -> dict:
 def check(draft_id: str, table_sql: str, cols: list[str], ref_sql: str, ref_cols: list[str]) -> dict:
     """How the link holds in the data: rows that have a value, and rows whose value has no target row.
     Compared as text, because that is how the mapping builds the target IRI."""
-    q = lambda s: '"' + s.replace('"', '""') + '"'  # noqa: E731
     conninfo, env, schema = M._connection(draft_id)
+    q, txt = DB.dialect(conninfo).q, DB.dialect(conninfo).txt
     has = " AND ".join(f"t.{q(a)} IS NOT NULL" for a in cols)
-    on = " AND ".join(f"r.{q(b)}::text = t.{q(a)}::text" for a, b in zip(cols, ref_cols))
+    on = " AND ".join(f"{txt('r.' + q(b))} = {txt('t.' + q(a))}" for a, b in zip(cols, ref_cols))
     sql = (f"SELECT count(*) FILTER (WHERE {has}) AS with_value, "
            f"count(*) FILTER (WHERE {has} AND NOT EXISTS (SELECT 1 FROM {q(ref_sql)} r WHERE {on})) AS unmatched FROM {q(table_sql)} t")
     try:

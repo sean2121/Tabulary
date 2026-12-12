@@ -27,6 +27,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from serve import context, ontop, sql  # noqa: E402
+from serve import db as DB
 from server import drafts as D  # noqa: E402
 from server import env as E  # noqa: E402  (loads .env)
 
@@ -80,7 +81,7 @@ class Server:
                  "query": {"type": "string", "description": "SPARQL query using the prefixes from describe_schema"},
                  "limit": {"type": "integer", "default": 100, "minimum": 1, "maximum": 1000}}}},
             {"name": "query_sql",
-             "description": "Fallback: run one read-only SQL SELECT against the database (PostgreSQL) for computations "
+             "description": f"Fallback: run one read-only SQL SELECT against the database ({DB.dialect(self.conninfo or '').label}) for computations "
                             "SPARQL cannot express (window functions, date arithmetic, DB-specific functions). Use the "
                             "table and column names from describe_schema with mode='sql'.",
              "inputSchema": {"type": "object", "required": ["sql"], "properties": {
@@ -108,7 +109,7 @@ class Server:
             limit = int(args.get("limit") or 100)
             ttl, obda = self.exports()
             url = ontop.ensure(self.draft_id, context.draft_stamp(self.draft_id), self.conninfo,
-                               (self.env or {}).get("PGPASSWORD"), ttl, obda)
+                               DB.password_of(self.env), ttl, obda)
             res = ontop.run(url, args["query"], limit)
             return ontop.to_markdown(res, limit, context.prefixes(self.model))
         if name == "query_sql":
@@ -125,7 +126,7 @@ class Server:
             if col is None:
                 raise ValueError(f"unknown column {column!r} in {table}; columns: {', '.join(cols)}")
             limit = int(args.get("limit") or 30)
-            q = f'SELECT "{col}" AS value, count(*) AS rows FROM {self.dm[tu]["sql_name"]} GROUP BY 1 ORDER BY 2 DESC, 1'
+            q = f'SELECT "{col}" AS value, count(*) AS row_count FROM {self.dm[tu]["sql_name"]} GROUP BY 1 ORDER BY 2 DESC, 1'
             return sql.to_markdown(sql.run(self.conninfo, q, self.schema, limit, env=self.env), limit)
         raise ValueError(f"unknown tool {name}")
 

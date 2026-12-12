@@ -24,6 +24,8 @@ import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 
+from serve import db as DB
+
 ROOT = Path(__file__).resolve().parents[1]
 DATA_DIR = Path(os.environ.get("BUO_DATA_DIR", os.environ.get("TABULARY_DATA_DIR") or str(ROOT / "data")))
 
@@ -35,13 +37,11 @@ XSD = "http://www.w3.org/2001/XMLSchema#"
 
 
 def jdbc_url(conninfo: str) -> str:
-    kv = dict(p.split("=", 1) for p in shlex.split(conninfo) if "=" in p)
-    return f"jdbc:postgresql://{kv.get('host', 'localhost')}:{kv.get('port', '5432')}/{kv.get('dbname', kv.get('user', ''))}"
+    return DB.jdbc(conninfo)[0]
 
 
 def db_user(conninfo: str) -> str:
-    kv = dict(p.split("=", 1) for p in shlex.split(conninfo) if "=" in p)
-    return kv.get("user", "")
+    return DB.jdbc(conninfo)[1]
 
 
 def _kill_stale() -> None:
@@ -127,10 +127,11 @@ def ensure(draft_id: str, stamp: str, conninfo: str, password: str | None, ttl: 
         log = wd / "endpoint.log"
         env = {**os.environ}
         env.pop("PGPASSWORD", None)
+        env.pop("DB_PASSWORD", None)
         if password is not None:
             env["ONTOP_DB_PASSWORD"] = password
         cmd = ["bash", "./ontop", "endpoint", "-m", str(wd / "v1.obda"), "-t", str(wd / "v1.ttl"),
-               "--db-url", jdbc_url(conninfo), "--db-user", db_user(conninfo), "--db-driver", "org.postgresql.Driver",
+               "--db-url", jdbc_url(conninfo), "--db-user", db_user(conninfo), "--db-driver", DB.jdbc(conninfo)[2],
                "--port", str(port), "--disable-portal-page"]
         with log.open("w") as lf:
             proc = subprocess.Popen(cmd, cwd=home, env=env, stdout=lf, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)

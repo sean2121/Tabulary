@@ -3,7 +3,7 @@
 
 Inputs:
   ../bench/insurance/boot.obda  (Ontop bootstrap = Direct Mapping: every table, column and FK mechanically turned into vocabulary)
-  ../bench/insurance/catalog.json  (structure facts and column profiles from scan/extract_pg.py; --catalog yaml falls back to the el_proto benchmark YAML)
+  ../bench/insurance/catalog.json  (structure facts and column profiles from scan/extract.py; --catalog yaml falls back to the el_proto benchmark YAML)
 Stages:
   A. read the Direct Mapping (Ontop's output is the skeleton; we do not write our own Direct Mapping)
   B. one LLM call per table: table kind (entity/subtype/join/code_list), class name + description, keep/drop + property name + description per column, relation name per FK
@@ -52,7 +52,7 @@ def derive_structure(tables: list[dict]) -> None:
 
 
 def load_catalog(path: Path) -> tuple[list[dict], dict]:
-    """extract_pg.py catalog -> (tables, stats). tables has the same shape as el.load_schema(); stats is {TABLE: {rows, columns: {COL: {...}}}}"""
+    """scan/extract.py catalog -> (tables, stats). tables has the same shape as el.load_schema(); stats is {TABLE: {rows, columns: {COL: {...}}}}"""
     cat = json.loads(Path(path).read_text())
     tables, stats = [], {}
     for t in cat["tables"]:
@@ -73,8 +73,11 @@ def _in_schema(source: str, schema: str | None) -> bool:
     """Ontop bootstraps every schema it can see; keep only the mappings that read from the schema we extracted."""
     if not schema:
         return True
-    qualified = re.search(r'FROM\s+"([^"]+)"\."', source)
-    return qualified.group(1) == schema if qualified else schema == "public"
+    qualified = re.search(r'FROM\s+(["`])([^"`]+)\1\.', source)
+    if qualified:
+        return qualified.group(2) == schema
+    # unqualified: the connection's default schema. PostgreSQL: public. MySQL (backticks): the connected database, the only one we scan.
+    return schema == "public" or bool(re.search(r"FROM\s+`", source))
 
 
 def parse_obda(path: Path, schema: str | None = None) -> list[dict]:
@@ -602,7 +605,8 @@ def write_obda(model: dict, dm: dict[str, dict], path: Path, data_ns: str) -> No
             n += 1
             col, val = c["filter"]
             colsql = (dm[c["parent"]]["cols"].get(col) or {"name": col})["name"]
-            L += [f"mappingId\tM{n}", f"target\t\t{term(subj(c['parent']))} a :{c['name']} .", f"source\t\tSELECT * FROM {dm[c['parent']]['sql_name']} WHERE \"{colsql}\" = '{val.replace(chr(39), chr(39)*2)}'", ""]
+            qc = "`" if dm[c["parent"]]["sql_name"].startswith("`") else '"'  # the quoting the bootstrap used for this database (MySQL: backticks)
+            L += [f"mappingId\tM{n}", f"target\t\t{term(subj(c['parent']))} a :{c['name']} .", f"source\t\tSELECT * FROM {dm[c['parent']]['sql_name']} WHERE {qc}{colsql}{qc} = '{val.replace(chr(39), chr(39)*2)}'", ""]
     for p in model["objprops"]:
         n += 1
         if p["join"]:
@@ -756,7 +760,7 @@ def run_pipeline(tables: list[dict], stats: dict, boot_obda: Path, level: str = 
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--catalog", default=str(ROOT / "bench" / "insurance" / "catalog.json"), help="catalog JSON from scan/extract_pg.py; 'yaml' uses the el_proto benchmark YAML instead")
+    ap.add_argument("--catalog", default=str(ROOT / "bench" / "insurance" / "catalog.json"), help="catalog JSON from scan/extract.py; 'yaml' uses the el_proto benchmark YAML instead")
     ap.add_argument("--boot", default=str(BOOT_OBDA), help="Ontop bootstrap .obda")
     ap.add_argument("--gold", default=None, help="gold YAML for scoring. Default: gold_r2rml.yaml for the YAML input and the demo database catalog, otherwise no scoring")
     ap.add_argument("--out", default=str(OUT))

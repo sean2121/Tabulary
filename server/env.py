@@ -5,7 +5,7 @@ variables that are already set. docker compose reads the same file by itself; th
 and for the MCP server, which is started by an LLM client and not by a shell that sourced .env.
 
 A saved connection stores the NAME of the environment variable that holds its password (password_env). The value
-is handed to psql through PGPASSWORD in the child process environment, so it never appears in `ps` output.
+is handed to the database driver in-process (or to a child process through its environment), so it never appears in `ps` output.
 """
 from __future__ import annotations
 
@@ -57,7 +57,7 @@ def split_password(conninfo: str) -> tuple[str, str | None]:
 def pg_env(password: str | None, **extra: str) -> dict[str, str]:
     env = {**os.environ, **extra}
     if password is not None:
-        env["PGPASSWORD"] = password
+        env["PGPASSWORD"] = env["DB_PASSWORD"] = password  # DB_PASSWORD: the neutral name serve/db.py reads first
     return env
 
 

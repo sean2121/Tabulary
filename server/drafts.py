@@ -1,7 +1,7 @@
 """Ontology draft: customer database -> catalog extraction -> Ontop bootstrap -> LLM pruning and naming -> human review -> v1.ttl / v1.obda.
 
 Flow (serial, in a background thread):
-  1. scan/extract_pg.py turns information_schema and column profiles into a catalog JSON
+  1. scan/extract.py turns information_schema and column profiles into a catalog JSON
   2. ontop bootstrap builds the Direct Mapping (boot.obda)
   3. dm_proto.run_pipeline() builds the proposed model
   4. classes / value-dependent subclasses / datatype properties / object properties are expanded into draft_items (confidence >= 0.9 is auto, the rest review; columns the LLM dropped become pruned and can be restored)
@@ -32,6 +32,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "dm_proto"))
 import dm_proto as dmp  # noqa: E402
 import el_proto as el  # noqa: E402  (dm_proto adds el_proto to sys.path)
+from serve import db as DB
 from server import env as E  # noqa: E402  (.env loading, PGPASSWORD handling)
 
 DATA_DIR = Path(os.environ.get("BUO_DATA_DIR", os.environ.get("TABULARY_DATA_DIR") or str(ROOT / "data")))
@@ -91,9 +92,8 @@ def _mask(conninfo: str) -> str:
 
 
 def _jdbc_props(conninfo: str, password: str | None) -> str:
-    kv = dict(p.split("=", 1) for p in shlex.split(conninfo) if "=" in p)
-    url = f"jdbc:postgresql://{kv.get('host', 'localhost')}:{kv.get('port', '5432')}/{kv.get('dbname', kv.get('user', ''))}"
-    return f"jdbc.url={url}\njdbc.user={kv.get('user', '')}\njdbc.password={password or ''}\njdbc.driver=org.postgresql.Driver\n"
+    url, user, driver = DB.jdbc(conninfo)
+    return f"jdbc.url={url}\njdbc.user={user}\njdbc.password={password or ''}\njdbc.driver={driver}\n"
 
 
 def _set_step(draft_id: str, step: str, done: int | None = None, total: int | None = None) -> None:
@@ -102,18 +102,18 @@ def _set_step(draft_id: str, step: str, done: int | None = None, total: int | No
 
 
 def run_draft(draft_id: str, conninfo: str, password: str | None, schema: str, provider: str, stats_level: str, domain: str | None, ns: str) -> None:
-    """conninfo carries no password; it goes to psql as PGPASSWORD and to Ontop in a 0600 properties file that is deleted right after bootstrap."""
+    """conninfo carries no password; it goes to the scanner as DB_PASSWORD and to Ontop in a 0600 properties file that is deleted right after bootstrap."""
     wd = WORK / draft_id
     wd.mkdir(exist_ok=True)
     jdbc = wd / "jdbc.properties"
     try:
         _set_step(draft_id, "1/3 catalog extraction (information_schema + profile)")
-        cmd = [sys.executable, str(ROOT / "scan" / "extract_pg.py"), conninfo, "--schema", schema, "-o", str(wd / "catalog.json")]
+        cmd = [sys.executable, str(ROOT / "scan" / "extract.py"), conninfo, "--schema", schema, "-o", str(wd / "catalog.json")]
         if stats_level != "values":
             cmd.append("--no-values")
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=1800, env=E.pg_env(password))
         if r.returncode != 0:
-            raise RuntimeError("extract_pg failed: " + r.stderr[-2000:])
+            raise RuntimeError("scan failed: " + r.stderr[-2000:])
 
         _set_step(draft_id, "2/3 Ontop bootstrap (Direct Mapping)")
         jdbc.touch(mode=0o600)

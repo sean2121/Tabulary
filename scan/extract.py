@@ -1,43 +1,39 @@
 #!/usr/bin/env python3
-"""Scan: Postgres -> catalog JSON (the Scan -> Model boundary). No LLM, deterministic extraction only.
+"""Scan: database -> catalog JSON (the Scan -> Model boundary). No LLM, deterministic extraction only.
 
-Extracts: tables, columns (type / nullable), primary keys, foreign keys (composite, order preserved), column profiles (rows / non-null / distinct / top values / min / max).
-Calls psql via subprocess (no Python database driver needed). Swapping in psycopg later keeps the same catalog format.
-Usage: PGPASSWORD=... python3 extract_pg.py "host=HOST port=PORT dbname=DB user=USER" [--schema public] [--top 10] [--no-values] -o catalog.json
-(libpq reads the password from PGPASSWORD or ~/.pgpass; keep it off the command line)
+Extracts: tables, columns (type / nullable), primary keys, foreign keys (composite, order preserved), column profiles
+(rows / non-null / distinct / top values / min / max), and foreign keys the database does not declare but the data shows.
+Works on every database serve/db.py knows (PostgreSQL, MySQL / MariaDB).
+Usage: DB_PASSWORD=... python3 extract.py "kind=mysql host=HOST port=PORT dbname=DB user=USER" [--schema NAME] [--top 10] [--no-values] -o catalog.json
+(the password comes from DB_PASSWORD or PGPASSWORD; keep it off the command line. PostgreSQL needs no kind=.)
   --no-values: skip top values / min / max (for deployments that must not show data values to an external LLM; counts are kept)
 """
 from __future__ import annotations
 
 import argparse
-import csv
-import io
 import json
-import subprocess
 import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from sqlalchemy import inspect  # noqa: E402
+
+from serve import db as DB  # noqa: E402
+
+# no min()/max() aggregate (uuid: none before PostgreSQL 17)
+NO_MIN_MAX = {"json", "jsonb", "xml", "uuid", "bytea", "point", "line", "lseg", "box", "path", "polygon", "circle", "ARRAY", "USER-DEFINED",
+              "blob", "tinyblob", "mediumblob", "longblob", "geometry", "binary", "varbinary", "bit"}
 
 
-NO_MIN_MAX = {"json", "jsonb", "xml", "uuid", "bytea", "point", "line", "lseg", "box", "path", "polygon", "circle", "ARRAY", "USER-DEFINED"}  # no min()/max() aggregate (uuid: none before PostgreSQL 17)
+def run(conninfo: str, sql: str, timeout_s: int | None = None) -> list[dict]:
+    try:
+        return DB.records(conninfo, sql, timeout_s=timeout_s)
+    except ValueError as e:
+        sys.exit(str(e))
 
 
-def psql(conninfo: str, sql: str, pre: str | None = None) -> list[dict]:
-    """pre: a session setting to run first (same connection); -q keeps its command tag out of the CSV."""
-    r = subprocess.run(["psql", conninfo, "-q", "--csv", "-v", "ON_ERROR_STOP=1", *(["-c", pre] if pre else []), "-c", sql], capture_output=True, text=True)
-    if r.returncode != 0:
-        sys.exit(r.stderr)
-    return list(csv.DictReader(io.StringIO(r.stdout)))
-
-
-def pg_array(s: str) -> list[str]:
-    s = s.strip()
-    return [x.strip('"') for x in s[1:-1].split(",")] if s.startswith("{") and len(s) > 2 else []
-
-
-def q(ident: str) -> str:
-    return '"' + ident.replace('"', '""') + '"'
-
-
-TYPE_FAMILY = {"text": "text", "character varying": "text", "character": "text", "integer": "int", "bigint": "int", "smallint": "int", "uuid": "uuid"}
+TYPE_FAMILY = {"text": "text", "character varying": "text", "character": "text", "integer": "int", "bigint": "int", "smallint": "int", "uuid": "uuid",
+               "varchar": "text", "char": "text", "tinytext": "text", "mediumtext": "text", "longtext": "text", "int": "int", "mediumint": "int"}
 MAX_FK_CANDIDATES = 400
 
 
@@ -86,11 +82,11 @@ def infer_fks(conninfo: str, schema: str, tables: dict[str, dict]) -> int:
         return 0
     cands.sort(key=lambda x: not x[4])  # when there are too many, the ones with a name match are checked first
     cands = cands[:MAX_FK_CANDIDATES]
-    lit = lambda s: "'" + s.replace("'", "''") + "'"  # noqa: E731
+    q = DB.dialect(conninfo).q
     parts = [f"SELECT {i} AS i, count(*) AS missing FROM (SELECT DISTINCT {q(c['name'])} AS v FROM {q(schema)}.{q(t['name'])} WHERE {q(c['name'])} IS NOT NULL) d "
              f"WHERE NOT EXISTS (SELECT 1 FROM {q(schema)}.{q(rt['name'])} r WHERE r.{q(pk)} = d.v)"
              for i, (t, c, rt, pk, _) in enumerate(cands)]
-    ok = {int(r["i"]) for r in psql(conninfo, " UNION ALL ".join(parts), pre="SET statement_timeout = '120s'") if r.get("missing") == "0"}
+    ok = {int(r["i"]) for r in run(conninfo, " UNION ALL ".join(parts), timeout_s=120) if r.get("missing") == "0"}
     best: dict[tuple[str, str], tuple] = {}
     for i in sorted(ok):
         t, c, rt, pk, named = cands[i]
@@ -107,69 +103,66 @@ def infer_fks(conninfo: str, schema: str, tables: dict[str, dict]) -> int:
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("conninfo")
-    ap.add_argument("--schema", default="public")
+    ap.add_argument("--schema", default=None, help="default: public (PostgreSQL) or the connected database (MySQL)")
     ap.add_argument("--top", type=int, default=10)
     ap.add_argument("--no-values", action="store_true")
     ap.add_argument("--no-infer-fks", action="store_true", help="do not look for undeclared foreign keys in the data")
     ap.add_argument("-o", "--out", default="catalog.json")
     a = ap.parse_args()
-    sch = a.schema.replace("'", "''")
+    d = DB.dialect(a.conninfo)
+    q, txt = d.q, d.txt
+    schema = a.schema or (DB.parse(a.conninfo).get("dbname") if d.kind == "mysql" else "public")
+    sch = schema.replace("'", "''")
 
-    cols = psql(a.conninfo, f"""
-        SELECT table_name, column_name, ordinal_position, data_type, character_maximum_length, numeric_precision, numeric_scale, is_nullable
+    cols = run(a.conninfo, f"""
+        SELECT table_name AS table_name, column_name AS column_name, ordinal_position AS ordinal_position, data_type AS data_type,
+               character_maximum_length AS character_maximum_length, numeric_precision AS numeric_precision, numeric_scale AS numeric_scale, is_nullable AS is_nullable
         FROM information_schema.columns WHERE table_schema='{sch}' ORDER BY table_name, ordinal_position""")
-    keys = psql(a.conninfo, f"""
-        SELECT con.contype, cl.relname AS table_name, coalesce(rcl.relname, '') AS ref_table,
-               array_agg(a.attname ORDER BY k.ord) AS cols,
-               array_agg(coalesce(ra.attname, '') ORDER BY k.ord) AS ref_cols
-        FROM pg_constraint con
-        JOIN pg_class cl ON cl.oid = con.conrelid
-        JOIN pg_namespace ns ON ns.oid = cl.relnamespace
-        LEFT JOIN pg_class rcl ON rcl.oid = con.confrelid
-        CROSS JOIN LATERAL unnest(con.conkey, con.confkey) WITH ORDINALITY AS k(attnum, rattnum, ord)
-        JOIN pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = k.attnum
-        LEFT JOIN pg_attribute ra ON ra.attrelid = con.confrelid AND ra.attnum = k.rattnum
-        WHERE con.contype IN ('p','f') AND ns.nspname = '{sch}'
-        GROUP BY con.oid, con.contype, cl.relname, rcl.relname ORDER BY 2, 1""")
 
     tables: dict[str, dict] = {}
     for c in cols:
         t = tables.setdefault(c["table_name"], {"name": c["table_name"], "columns": [], "pk": [], "fks": [], "rows": 0})
         ty = c["data_type"]
-        if c["character_maximum_length"]:
+        if c["character_maximum_length"] and int(c["character_maximum_length"]) < 65535:
             ty += f"({c['character_maximum_length']})"
-        elif ty == "numeric" and c["numeric_precision"]:
+        elif ty in ("numeric", "decimal") and c["numeric_precision"]:
             ty += f"({c['numeric_precision']},{c['numeric_scale'] or 0})"
         t["columns"].append({"name": c["column_name"], "type": ty, "nullable": c["is_nullable"] == "YES", "pk": False, "fk": False})
-    for k in keys:
-        t = tables.get(k["table_name"])
-        if not t:
-            continue
-        cs = pg_array(k["cols"])
-        if k["contype"] == "p":
-            t["pk"] = cs
-        else:
-            t["fks"].append({"columns": cs, "ref_table": k["ref_table"], "ref_columns": pg_array(k["ref_cols"])})
+    # keys through the driver's own catalog reader: the same call on every database, composite keys in declared order
+    try:
+        with DB.connect(a.conninfo, schema=schema) as conn:
+            insp = inspect(conn)
+            for t in tables.values():
+                t["pk"] = list(insp.get_pk_constraint(t["name"], schema=schema).get("constrained_columns") or [])
+                for fk in insp.get_foreign_keys(t["name"], schema=schema):
+                    if fk.get("referred_schema") in (None, schema):
+                        t["fks"].append({"columns": list(fk["constrained_columns"]), "ref_table": fk["referred_table"], "ref_columns": list(fk["referred_columns"])})
+                t["fks"].sort(key=lambda f: (f["ref_table"], f["columns"]))
+    except Exception as e:  # noqa: BLE001
+        sys.exit(DB.error_text(e))
     for t in tables.values():
         fkcols = {c for fk in t["fks"] for c in fk["columns"]}
         for c in t["columns"]:
             c["pk"] = c["name"] in t["pk"]
             c["fk"] = c["name"] in fkcols
 
+    lit = lambda s: "'" + s.replace("'", "''") + "'"  # noqa: E731
     # Profile: one query for the counts, one for the top values (large production tables should use TABLESAMPLE per column)
     parts = []
     for t in tables.values():
         for c in t["columns"]:
             col = f"{q(t['name'])}.{q(c['name'])}"
             ty = c["type"].split("(")[0]
+            null = txt("NULL")
             if a.no_values or ty in NO_MIN_MAX:
-                mm = "NULL::text AS min, NULL::text AS max"
-            elif ty == "boolean":  # Postgres has no min(boolean)
-                mm = f"bool_and({col})::text AS min, bool_or({col})::text AS max"
+                mm = f"{null} AS min, {null} AS max"
+            elif ty == "boolean" and d.bool_minmax(col):  # Postgres has no min(boolean)
+                lo, hi = d.bool_minmax(col)
+                mm = f"{txt(lo)} AS min, {txt(hi)} AS max"
             else:
-                mm = f"min({col})::text AS min, max({col})::text AS max"
-            parts.append(f"SELECT '{t['name']}' t, '{c['name']}' c, count(*) n, count({col}) nn, count(distinct {col}) nd, {mm} FROM {q(sch)}.{q(t['name'])}")
-    for r in psql(a.conninfo, " UNION ALL ".join(parts)):
+                mm = f"{txt(f'min({col})')} AS min, {txt(f'max({col})')} AS max"
+            parts.append(f"SELECT {lit(t['name'])} t, {lit(c['name'])} c, count(*) n, count({col}) nn, count(distinct {col}) nd, {mm} FROM {q(schema)}.{q(t['name'])}")
+    for r in run(a.conninfo, " UNION ALL ".join(parts)) if parts else []:
         t = tables[r["t"]]
         t["rows"] = int(r["n"])
         c = next(x for x in t["columns"] if x["name"] == r["c"])
@@ -179,19 +172,21 @@ def main() -> None:
         for t in tables.values():
             for c in t["columns"]:
                 col = f"{q(t['name'])}.{q(c['name'])}"
-                parts.append(f"(SELECT '{t['name']}' t, '{c['name']}' c, {col}::text v, count(*) n FROM {q(sch)}.{q(t['name'])} WHERE {col} IS NOT NULL GROUP BY 3 ORDER BY 4 DESC, 3 LIMIT {a.top})")
-        for r in psql(a.conninfo, " UNION ALL ".join(parts)):
+                if c["type"].split("(")[0] in NO_MIN_MAX:
+                    continue
+                parts.append(f"(SELECT {lit(t['name'])} t, {lit(c['name'])} c, {txt(col)} v, count(*) n FROM {q(schema)}.{q(t['name'])} WHERE {col} IS NOT NULL GROUP BY {txt(col)} ORDER BY n DESC, v LIMIT {a.top})")
+        for r in run(a.conninfo, " UNION ALL ".join(parts)) if parts else []:
             c = next(x for x in tables[r["t"]]["columns"] if x["name"] == r["c"])
             c["stats"]["top"].append([r["v"], int(r["n"])])
 
     inferred = 0
     if not a.no_infer_fks:
         try:
-            inferred = infer_fks(a.conninfo, a.schema, tables)
+            inferred = infer_fks(a.conninfo, schema, tables)
         except SystemExit as e:  # a failed or slow inclusion query must not cost the whole scan
             print(f"foreign-key inference skipped: {str(e).strip().splitlines()[-1] if str(e).strip() else 'query failed'}", file=sys.stderr)
 
-    cat = {"source": {"kind": "postgres", "schema": a.schema, "values_included": not a.no_values}, "tables": list(tables.values())}
+    cat = {"source": {"kind": d.kind, "schema": schema, "values_included": not a.no_values}, "tables": list(tables.values())}
     with open(a.out, "w") as f:
         json.dump(cat, f, ensure_ascii=False, indent=1)
     print(f"catalog: {len(tables)} tables, {sum(len(t['columns']) for t in tables.values())} columns, {sum(len(t['fks']) for t in tables.values())} fks ({inferred} inferred) → {a.out}")
