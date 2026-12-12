@@ -54,3 +54,20 @@ def test_pages_render(draft):
     assert page.status_code == 200 and "FrozenProduct" in page.text
     assert ui.get(f"/ui/drafts/{draft}/panel", params={"table": "DIMPRODUCTS", "status": "review"}).status_code == 200
     assert ui.get(f"/ui/drafts/{draft}", params={"view": "chat"}).status_code == 200
+
+
+def test_saved_query_parameters():
+    from serve import saved
+    q = 'SELECT ?n WHERE { ?s :city $city ; :name ?n . FILTER(?n != $city) }'
+    assert saved.params(q) == ["city"]
+    assert saved.fill(q, {"city": 'Sea"ttle } #'}).count('"Sea\\"ttle } #"') == 2  # a value stays one string literal
+    with pytest.raises(ValueError):
+        saved.fill(q, {})
+
+
+def test_saved_queries_are_listed_for_clients(draft):
+    from serve import saved
+    with D.db() as c:
+        c.execute("INSERT INTO draft_queries (id,draft_id,name,description,sparql,created_at) VALUES ('q1',?,?,?,?,?)",
+                  (draft, "products_of_brand", "Products of one brand", "SELECT ?p WHERE { ?p :brand $brand }", D.now()))
+    assert "- products_of_brand(brand): Products of one brand" in saved.describe(draft)

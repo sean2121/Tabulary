@@ -44,10 +44,12 @@ from server import relations as _relations  # noqa: E402  (relations added by ha
 app.include_router(_relations.router)
 from server import subclasses as _subs  # noqa: E402  (subclasses added by hand)
 app.include_router(_subs.router)
-from server import links as _links  # noqa: E402  (links to schema.org)
+from server import links as _links  # noqa: E402  (links to terms of other vocabularies)
 app.include_router(_links.router)
 from server import chat as _chat  # noqa: E402  (ask the data from the UI through the MCP tools)
 app.include_router(_chat.router)
+from server import queries as _queries  # noqa: E402  (queries a steward checked and saved)
+app.include_router(_queries.router)
 from serve import mcp_http as _mcp  # noqa: E402  (MCP over HTTP: the reviewed vocabulary + read-only SQL for LLM clients)
 app.include_router(_mcp.router)
 

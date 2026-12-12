@@ -47,8 +47,11 @@ grossMarginPct over Sale:  (SUM(net_sales_amount) - SUM(cost_amount)) / NULLIF(S
 claude mcp add --transport http bottom-up-ontology http://localhost:8000/mcp
 ```
 
-Tools: `describe_schema`, `sparql`, `query_sql`, `distinct_values`. The latest finished draft is served;
-`/mcp/<draft id>` selects another.
+Tools: `describe_schema`, `sparql`, `run_saved_query`, `query_sql`, `distinct_values`. The latest finished draft
+is served; `/mcp/<draft id>` selects another.
+
+A query that gave the right answer can be saved under a name on the **Ask via MCP** screen. A client then runs
+it as it is when the question fits, instead of writing a new one.
 
 ## Limits
 

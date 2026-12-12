@@ -27,7 +27,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from serve import context, ontop, sql  # noqa: E402
+from serve import context, ontop, saved, sql  # noqa: E402
 from serve import db as DB
 from server import drafts as D  # noqa: E402
 from server import env as E  # noqa: E402  (loads .env)
@@ -63,6 +63,9 @@ class Server:
     def tools(self) -> list[dict]:
         return [t for t in self._all_tools() if not self.only or t["name"] in self.only]
 
+    def has(self, tool: str) -> bool:
+        return any(t["name"] == tool for t in self.tools())
+
     def _all_tools(self) -> list[dict]:
         return [
             {"name": "describe_schema",
@@ -80,6 +83,13 @@ class Server:
                             "20-30 s while the endpoint starts.",
              "inputSchema": {"type": "object", "required": ["query"], "properties": {
                  "query": {"type": "string", "description": "SPARQL query using the prefixes from describe_schema"},
+                 "limit": {"type": "integer", "default": 100, "minimum": 1, "maximum": 1000}}}},
+            {"name": "run_saved_query",
+             "description": "Run a query that a data steward has checked and saved under a name (listed by describe_schema "
+                            "under 'Saved queries'). Prefer it to writing your own SPARQL when one fits the question.",
+             "inputSchema": {"type": "object", "required": ["name"], "properties": {
+                 "name": {"type": "string", "description": "Name of the saved query"},
+                 "arguments": {"type": "object", "description": "One value per parameter the saved query lists, as stored in the database (a code, a name)"},
                  "limit": {"type": "integer", "default": 100, "minimum": 1, "maximum": 1000}}}},
             {"name": "query_sql",
              "description": f"Fallback: run one read-only SQL SELECT against the database ({DB.dialect(self.conninfo or '').label}) for computations "
@@ -102,10 +112,19 @@ class Server:
             detail = args.get("detail") or "full"
             if (args.get("mode") or "ontology") == "sql":
                 return context.describe(self.model, self.dm, self.info, detail)
-            return context.describe_ontology(self.model, self.dm, self.info, detail)
-        if name in ("sparql", "query_sql", "distinct_values") and not self.conninfo:
+            return context.describe_ontology(self.model, self.dm, self.info, detail) + (saved.describe(self.draft_id) if self.has("run_saved_query") else "")
+        if name in ("sparql", "run_saved_query", "query_sql", "distinct_values") and not self.conninfo:
             raise ValueError("no database connection for this draft (it was created from a raw connection string; "
                              "create the draft from a saved connection, or start the stdio server with --connection)")
+        if name == "run_saved_query":
+            q = saved.get(self.draft_id, str(args.get("name") or "").strip())
+            if not q:
+                raise ValueError(f"no saved query named {args.get('name')!r}; saved: {', '.join(x['name'] for x in saved.all_of(self.draft_id)) or 'none'}")
+            query = saved.fill(q["sparql"], args.get("arguments") if isinstance(args.get("arguments"), dict) else {})
+            limit = int(args.get("limit") or 100)
+            ttl, obda = self.exports()
+            url = ontop.ensure(self.draft_id, context.draft_stamp(self.draft_id), self.conninfo, DB.password_of(self.env), ttl, obda)
+            return ontop.to_markdown(ontop.run(url, query, limit), limit, context.prefixes(self.model))
         if name == "sparql":
             limit = int(args.get("limit") or 100)
             ttl, obda = self.exports()
@@ -148,6 +167,7 @@ class Server:
                          "prefixes and terms it gives and run it with sparql. Text values are stored as the database holds them, "
                          "often as codes (ON_HOLD, not 'on hold'): before filtering on one, look at the values of the property "
                          "with SELECT DISTINCT." +
+                         (" When a saved query listed by describe_schema fits the question, run it with run_saved_query instead of writing your own." if "run_saved_query" in names else "") +
                          (" Use query_sql (with describe_schema mode='sql') only for computations SPARQL cannot express." if "query_sql" in names else "") +
                          " Always show the query you ran.")
             else:

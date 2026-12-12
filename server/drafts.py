@@ -552,7 +552,9 @@ def _panel_ctx(draft_id: str, status: str, table: str | None, view: str | None =
         return ctx
     if d["status"] == "done" and view == "chat":
         from server import chat  # imports this module
+        from server import queries
         ctx["classes"], ctx["chat_view"], ctx["chat"], ctx["table"] = _class_list(draft_id), True, chat.history(draft_id), None
+        ctx.update(queries.listing(draft_id))
         return ctx
     if d["status"] == "done":
         classes = _class_list(draft_id)

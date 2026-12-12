@@ -56,8 +56,8 @@ def _load(r) -> dict:
     h = dict(r)
     h["steps"] = json.loads(h["steps"] or "[]")
     for s in h["steps"]:
-        s["query"] = s["arguments"].get("query") or s["arguments"].get("sql")
-        s["lang"] = "SPARQL" if s["arguments"].get("query") else "SQL"
+        s["query"] = s.get("ran") or s["arguments"].get("query") or s["arguments"].get("sql")
+        s["lang"] = "SPARQL" if s.get("ran") or s["arguments"].get("query") else "SQL"
         s["table"] = None if s["error"] else _table(s["result"])
     return h
 
@@ -82,7 +82,7 @@ def _sql_behind(srv, query: str) -> str | None:
 
 
 def _run(chat_id: str) -> None:
-    from serve import mcp_http  # imports server.drafts
+    from serve import mcp_http, saved  # import server.drafts
     with D.db() as c:
         r = dict(c.execute("SELECT * FROM draft_chats WHERE id=?", (chat_id,)).fetchone())
         d = dict(c.execute("SELECT provider FROM drafts WHERE id=?", (r["draft_id"],)).fetchone())
@@ -116,6 +116,10 @@ def _run(chat_id: str) -> None:
             steps.append({"tool": str(out["tool"]), "arguments": args, "result": res["content"][0]["text"], "error": bool(res.get("isError"))})
             if out["tool"] == "sparql" and not res.get("isError"):
                 steps[-1]["sql"] = _sql_behind(srv, str(args.get("query", "")))
+            if out["tool"] == "run_saved_query" and not res.get("isError"):  # show the checked query that ran, not only its name
+                q = saved.get(r["draft_id"], str(args.get("name") or "").strip())
+                steps[-1]["saved"], steps[-1]["ran"] = q["name"], saved.fill(q["sparql"], args.get("arguments") if isinstance(args.get("arguments"), dict) else {})
+                steps[-1]["sql"] = _sql_behind(srv, steps[-1]["ran"])
             with D.db() as c:
                 c.execute("UPDATE draft_chats SET steps=? WHERE id=?", (json.dumps(steps, ensure_ascii=False), chat_id))
         with D.db() as c:
@@ -148,4 +152,4 @@ def ui_chat(request: Request, chat_id: str):
         r = c.execute("SELECT * FROM draft_chats WHERE id=?", (chat_id,)).fetchone()
     if not r:
         raise HTTPException(404)
-    return templates.TemplateResponse(request, "chat_run.html", {"h": _load(r)})
+    return templates.TemplateResponse(request, "chat_run.html", {"h": _load(r), "d": {"id": r["draft_id"]}})

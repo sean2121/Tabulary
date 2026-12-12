@@ -27,7 +27,7 @@ def draft():
     from server import drafts as D
     f = json.loads((ROOT / "tests" / "fixture_draft.json").read_text())
     with D.db() as c:
-        for t in ("draft_links", "draft_items", "drafts"):
+        for t in ("draft_queries", "draft_links", "draft_items", "drafts"):
             c.execute(f"DELETE FROM {t}")
         _insert(c, "drafts", f["draft"])
         for it in f["items"]:

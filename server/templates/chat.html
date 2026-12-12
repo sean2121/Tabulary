@@ -3,6 +3,21 @@
     <div><span class="title">Ask via MCP</span><span class="muted">the draft's LLM uses the tools an MCP client gets; only approved terms can be reached</span></div>
     {% if chat %}<form hx-post="/ui/drafts/{{ d.id }}/chat/clear" hx-target="#panel" hx-swap="outerHTML" style="margin:0"><button class="btn" title="Forget this conversation: follow-up questions no longer refer to it">Clear</button></form>{% endif %}
   </div>
+  {% if saved %}
+  <details class="savedq"{% if saved_open %} open{% endif %}><summary>Saved queries <span class="count">{{ saved|length }}</span>{% if saved_stale %} <span class="qtag warn">the draft changed since they were checked</span>{% endif %}</summary>
+    <table class="inst">
+      {% for q in saved %}
+      <tr>
+        <td><code>{{ q.name }}({{ q.params|join(', ') }})</code></td>
+        <td>{{ q.description }}{% if q.error %}<br><span class="bad">does not run any more: {{ q.error }}</span>{% endif %}
+          <details><summary>SPARQL</summary><pre>{{ q.sparql }}</pre></details></td>
+        <td><form hx-post="/ui/queries/{{ q.id }}/delete" hx-target="#panel" hx-swap="outerHTML" hx-confirm="Delete the saved query {{ q.name }}?" style="margin:0"><button class="icon rej" title="Delete">✕</button></form></td>
+      </tr>
+      {% endfor %}
+    </table>
+    <form hx-post="/ui/drafts/{{ d.id }}/queries/check" hx-target="#panel" hx-swap="outerHTML" style="margin:.4rem 0 0"><button class="btn" title="Run every saved query again; one that uses a renamed or rejected term is marked">Check all</button></form>
+  </details>
+  {% endif %}
   <div class="chat-msgs">
     {% for h in chat|reverse %}{% include "chat_run.html" %}{% else %}
     <p class="chat-empty">Ask a business question, for example “Which inventory positions are below safety stock?”. Follow-up questions may refer to earlier answers.</p>

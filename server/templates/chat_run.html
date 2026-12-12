@@ -6,7 +6,7 @@
     {% else %}<p class="chat-answer">{{ h.answer }}</p>{% endif %}
     {% for s in h.steps if s.tool != 'describe_schema' %}
     <div class="tcall">
-      <div class="tcall-head"><code>{{ s.tool }}</code>{% if s.error %} <span class="bad">error</span>{% elif s.table %} <span class="muted">{{ s.table.note.strip('()') or (s.table.rows|length ~ ' rows') }}</span>{% endif %}</div>
+      <div class="tcall-head"><code>{{ s.tool }}</code>{% if s.saved %} <span class="qtag ok">saved query {{ s.saved }} · checked by a steward</span>{% elif s.tool == 'sparql' and not s.error %} <span class="qtag">written by the LLM · not checked</span>{% endif %}{% if s.error %} <span class="bad">error</span>{% elif s.table %} <span class="muted">{{ s.table.note.strip('()') or (s.table.rows|length ~ ' rows') }}</span>{% endif %}</div>
       {% if s.table and s.table.rows %}
       <div class="instwrap q-res"><table class="inst">
         <thead><tr>{% for c in s.table.columns %}<th>{{ c }}</th>{% endfor %}</tr></thead>
@@ -15,8 +15,24 @@
       {% elif s.error %}<p class="bad">{{ s.result }}</p>
       {% else %}<p class="muted">{{ s.result }}</p>{% endif %}
       <div class="tcall-src">
-      {% if s.query %}<details><summary>{{ s.lang }} the LLM wrote</summary><pre>{{ s.query }}</pre></details>{% elif s.arguments %}<details><summary>Arguments</summary><pre>{{ s.arguments|tojson }}</pre></details>{% endif %}
+      {% if s.query %}<details><summary>{{ 'The saved SPARQL' if s.saved else s.lang ~ ' the LLM wrote' }}</summary><pre>{{ s.query }}</pre></details>{% elif s.arguments %}<details><summary>Arguments</summary><pre>{{ s.arguments|tojson }}</pre></details>{% endif %}
       {% if s.sql %}<details><summary>SQL run on the database</summary><pre>{{ s.sql }}</pre></details>{% endif %}
+      {% if s.tool == 'sparql' and not s.error and h.status == 'done' %}
+      {% set qf = query_form if query_form and query_form.chat_id == h.id ~ ':' ~ loop.index else None %}
+      <details{% if qf %} open{% endif %}><summary>Save this query</summary>
+        <form class="saveq" hx-post="/ui/drafts/{{ d.id }}/queries" hx-target="#panel" hx-swap="outerHTML">
+          <input type="hidden" name="chat_id" value="{{ h.id }}:{{ loop.index }}">
+          <p class="muted">Save it when the answer is right. A client then runs this query as it is when the question fits, instead of writing a new one. To make a value a parameter, replace it in the query with <code>$name</code> (<code>"Seattle"</code> → <code>$city</code>).</p>
+          <div class="saveq-row">
+            <label>Name <input name="name" value="{{ qf.name if qf else '' }}" placeholder="positions_below_safety_stock" spellcheck="false" required></label>
+            <label>Answers the question <input name="description" value="{{ qf.description if qf else h.question }}" required></label>
+          </div>
+          <textarea name="sparql" rows="8" spellcheck="false">{{ qf.sparql if qf else s.query }}</textarea>
+          {% if qf and query_error %}<p class="bad">{{ query_error }}</p>{% endif %}
+          <button type="submit">Check and save</button>
+        </form>
+      </details>
+      {% endif %}
       </div>
     </div>
     {% endfor %}
