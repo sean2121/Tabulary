@@ -31,6 +31,7 @@ SEED = [  # demo databases from docker-compose.yml, registered on first start
     {"name": "Insurance demo", "host": _DEMO_HOST, "port": _DEMO_PORT, "dbname": "buo", "user": "buo", "password_env": "DEMO_DB_PASSWORD"},
     {"name": "University demo (Ontop tutorial)", "host": _DEMO_HOST, "port": _DEMO_PORT, "dbname": "uni", "user": "buo", "password_env": "DEMO_DB_PASSWORD"},
     {"name": "Retail demo (abbreviated names, no foreign keys)", "host": _DEMO_HOST, "port": _DEMO_PORT, "dbname": "retail", "user": "buo", "password_env": "DEMO_DB_PASSWORD"},
+    {"name": "Fabric IQ sample (ontology tutorial)", "host": _DEMO_HOST, "port": _DEMO_PORT, "dbname": "fabric_iq", "user": "buo", "password_env": "DEMO_DB_PASSWORD"},
 ]
 os.environ.setdefault("DEMO_DB_PASSWORD", "buo")  # the demo Postgres default from docker-compose.yml
 

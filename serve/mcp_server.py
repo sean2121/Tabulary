@@ -21,6 +21,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -111,7 +112,14 @@ class Server:
             url = ontop.ensure(self.draft_id, context.draft_stamp(self.draft_id), self.conninfo,
                                DB.password_of(self.env), ttl, obda)
             res = ontop.run(url, args["query"], limit)
-            return ontop.to_markdown(res, limit, context.prefixes(self.model))
+            out = ontop.to_markdown(res, limit, context.prefixes(self.model))
+            lits = re.findall(r'"([^"\n]{1,60})"', args["query"])
+            if lits and not res.get("rows") and "ask" not in res:
+                # the usual reason for an empty answer: a guessed text value ("On hold") where the database holds a code (ON_HOLD)
+                out += ("\nNo row matched. The query compares with the text " + ", ".join(f'"{v}"' for v in lits[:5]) + ": the database may "
+                        "hold it in another form (a code, upper case). Look at the values a property holds with "
+                        "SELECT DISTINCT ?v WHERE { ?s :theProperty ?v } and run the query again with the stored value.")
+            return out
         if name == "query_sql":
             limit = int(args.get("limit") or 100)
             res = sql.run(self.conninfo, args["sql"], self.schema, limit, env=self.env)
@@ -137,7 +145,9 @@ class Server:
             names = {t["name"] for t in self.tools()}
             if "sparql" in names:
                 instr = ("Answer business questions over this database. Call describe_schema first, write SPARQL with the "
-                         "prefixes and terms it gives and run it with sparql." +
+                         "prefixes and terms it gives and run it with sparql. Text values are stored as the database holds them, "
+                         "often as codes (ON_HOLD, not 'on hold'): before filtering on one, look at the values of the property "
+                         "with SELECT DISTINCT." +
                          (" Use query_sql (with describe_schema mode='sql') only for computations SPARQL cannot express." if "query_sql" in names else "") +
                          " Always show the query you ran.")
             else:
