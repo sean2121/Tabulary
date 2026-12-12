@@ -27,6 +27,8 @@
   /* app bar */
   header.appbar { display: flex; align-items: baseline; gap: .8rem; padding: .9rem 0 .8rem; }
   header.appbar .brand { font-size: 1.15rem; font-weight: 700; letter-spacing: -.01em; color: var(--ink); text-decoration: none; }
+  header.appbar .who { margin-left: auto; font-size: .82rem; color: var(--muted); } header.appbar .who form { display: inline; margin: 0; }
+  header.appbar .who button { all: unset; cursor: pointer; color: var(--pico-primary); }
   header.appbar .brand i { display: inline-block; width: .62rem; height: .62rem; border-radius: 2px; background: var(--accent); margin-right: .45rem; }
 
   /* cards and folds */
@@ -240,7 +242,8 @@
 </head>
 <body class="container">
 <script>function chatBottom() { document.querySelectorAll('.chat-msgs').forEach(m => { m.scrollTop = m.scrollHeight; }); }</script>
-<header class="appbar"><a class="brand" href="/"><i></i>Bottom-up Ontology</a></header>
+<header class="appbar"><a class="brand" href="/"><i></i>Bottom-up Ontology</a>
+  {% set w = whoami() %}<span class="who">{% if w.on %}{{ w.actor }} · {% endif %}<a href="/ui/access">Access and audit</a>{% if w.on %} · <form method="post" action="/logout"><button>Sign out</button></form>{% endif %}</span></header>
 <details class="fold"{% if not d %} open{% endif %}><summary>Connections</summary>
 <div class="conn-layout card">
 {% include "conn_sidebar.html" %}

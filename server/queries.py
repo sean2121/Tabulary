@@ -75,6 +75,8 @@ def _panel(request: Request, draft_id: str, **extra):
 def ui_add(request: Request, draft_id: str, name: str = Form(""), description: str = Form(""), sparql: str = Form(""), chat_id: str = Form("")):
     try:
         add(draft_id, name, description, sparql)
+        from server import auth
+        auth.record("query.save", draft_id, name.strip(), description=description, sparql=sparql)
     except ValueError as e:  # keep what was typed and say what is wrong
         return _panel(request, draft_id, query_error=str(e), query_form={"name": name, "description": description, "sparql": sparql, "chat_id": chat_id})
     return _panel(request, draft_id, saved_open=True)
@@ -89,8 +91,10 @@ def ui_check(request: Request, draft_id: str):
 @router.post("/ui/queries/{query_id}/delete", response_class=HTMLResponse)
 def ui_delete(request: Request, query_id: str):
     with D.db() as c:
-        r = c.execute("SELECT draft_id FROM draft_queries WHERE id=?", (query_id,)).fetchone()
+        r = c.execute("SELECT draft_id, name, sparql FROM draft_queries WHERE id=?", (query_id,)).fetchone()
         if not r:
             raise HTTPException(404)
         c.execute("DELETE FROM draft_queries WHERE id=?", (query_id,))
+    from server import auth
+    auth.record("query.delete", r["draft_id"], r["name"], sparql=r["sparql"])
     return _panel(request, r["draft_id"], saved_open=True)

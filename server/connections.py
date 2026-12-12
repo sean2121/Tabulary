@@ -198,7 +198,9 @@ def ui_test(conn_id: str = Form(""), name: str = Form(""), kind: str = Form("pos
 def ui_save(request: Request, conn_id: str = Form(""), name: str = Form(""), kind: str = Form("postgresql"), host: str = Form(""), port: str = Form("5432"),
             dbname: str = Form(""), user: str = Form(""), password_env: str = Form("")):
     c = _form_conn(conn_id, name, kind, host, port, dbname, user, password_env)
+    keys = ("name", "kind", "host", "port", "dbname", "user", "password_env")
     with db() as d:
+        old = d.execute("SELECT * FROM connections WHERE id=?", (conn_id,)).fetchone() if conn_id else None
         if conn_id:
             d.execute("UPDATE connections SET name=?, kind=?, host=?, port=?, dbname=?, user=?, password_env=? WHERE id=?",
                       (c["name"], c["kind"], c["host"], c["port"], c["dbname"], c["user"], c["password_env"], conn_id))
@@ -206,13 +208,19 @@ def ui_save(request: Request, conn_id: str = Form(""), name: str = Form(""), kin
             conn_id = str(uuid.uuid4())
             d.execute("INSERT INTO connections (id,name,kind,host,port,dbname,user,password_env,created_at) VALUES (?,?,?,?,?,?,?,?,?)",
                       (conn_id, c["name"], c["kind"], c["host"], c["port"], c["dbname"], c["user"], c["password_env"], now()))
+    from server import auth
+    auth.record("connection.save", target=c["name"], before={k: old[k] for k in keys} if old else None, after={k: c[k] for k in keys})
     return ui_detail(request, conn_id)
 
 
 @router.post("/ui/connections/{conn_id}/delete", response_class=HTMLResponse)
 def ui_delete(request: Request, conn_id: str):
     with db() as d:
+        old = d.execute("SELECT * FROM connections WHERE id=?", (conn_id,)).fetchone()
         d.execute("DELETE FROM connections WHERE id=?", (conn_id,))
+    if old:
+        from server import auth
+        auth.record("connection.delete", target=old["name"], before={k: old[k] for k in ("kind", "host", "port", "dbname", "user", "password_env")})
     ctx = home_ctx()
     return templates.TemplateResponse(request, "conn_detail.html", {**ctx, "oob": True})
 

@@ -50,6 +50,11 @@ from server import chat as _chat  # noqa: E402  (ask the data from the UI throug
 app.include_router(_chat.router)
 from server import queries as _queries  # noqa: E402  (queries a steward checked and saved)
 app.include_router(_queries.router)
+from server import auth as _auth  # noqa: E402  (sign-in, client tokens and the audit record)
+app.include_router(_auth.router)
+app.add_middleware(_auth.Gate)
+for _t in (templates, _drafts.templates, _conns.templates):
+    _t.env.globals["whoami"] = _auth.whoami
 from serve import mcp_http as _mcp  # noqa: E402  (MCP over HTTP: the reviewed vocabulary + read-only SQL for LLM clients)
 app.include_router(_mcp.router)
 

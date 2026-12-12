@@ -143,6 +143,8 @@ def ui_add(request: Request, draft_id: str, table: str, columns: str = Form(""),
     extra: dict = {}
     try:
         add(draft_id, table, columns, ref_table, name, label, comment)
+        from server import auth
+        auth.record("relation.add", draft_id, table, columns=columns, ref_table=ref_table, name=name, label=label, comment=comment)
     except ValueError as e:  # keep what was typed and say what is wrong
         extra = {"relation_error": str(e), "relation_form": {"columns": columns, "ref_table": ref_table, "name": name, "label": label, "comment": comment}}
     return templates.TemplateResponse(request, "draft_panel.html", {**D._panel_ctx(draft_id, status, table), **extra})

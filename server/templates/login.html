@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<title>Sign in · Bottom-up Ontology</title>
+<link rel="stylesheet" href="/static/pico.min.css">
+<style>
+  :root { --pico-font-size: 92%; --pico-font-family: Inter, "Segoe UI", system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif; }
+  body { background: #e9edf2; } main { max-width: 24rem; margin: 12vh auto 0; background: #fff; border: 1px solid #cdd4de; border-radius: 10px; padding: 1.4rem 1.5rem; }
+  h1 { font-size: 1.15rem; margin-bottom: 1rem; } small { color: #556070; } .bad { color: #b3261e; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Bottom-up Ontology</h1>
+  <form method="post" action="/login">
+    <label>Your name <input name="name" value="{{ name }}" autocomplete="name" required>
+      <small>shown in the audit record next to what you decide</small></label>
+    <label>Token <input name="token" type="password" autocomplete="current-password" required></label>
+    {% if error %}<p class="bad">{{ error }}</p>{% endif %}
+    <button>Sign in</button>
+  </form>
+</main>
+</body>
+</html>

@@ -118,6 +118,8 @@ def ui_add(request: Request, draft_id: str, table: str, column: str = Form(""), 
     extra: dict = {}
     try:
         add(draft_id, table, column, value, name, label, comment)
+        from server import auth
+        auth.record("subclass.add", draft_id, table, column=column, value=value, name=name, label=label, comment=comment)
     except ValueError as e:  # keep what was typed and say what is wrong
         extra = {"subclass_error": str(e), "subclass_form": {"column": column, "value": value, "name": name, "label": label, "comment": comment}}
     return templates.TemplateResponse(request, "draft_panel.html", {**D._panel_ctx(draft_id, status, table), **extra})

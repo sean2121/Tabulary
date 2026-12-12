@@ -53,6 +53,19 @@ is served; `/mcp/<draft id>` selects another.
 A query that gave the right answer can be saved under a name on the **Ask via MCP** screen. A client then runs
 it as it is when the question fits, instead of writing a new one.
 
+## Access control and audit
+
+Open by default, and the ports listen on this machine only. To put it on a network, set `BUO_TOKEN` in `.env`
+(`openssl rand -hex 24`) and `APP_BIND=0.0.0.0`:
+
+- the UI asks for the token and your name;
+- `/mcp` and `/api` need `Authorization: Bearer <token>`. Make one token per MCP client under **Access and audit**;
+  a client token opens `/mcp` only and can be revoked on its own.
+
+The same page shows the audit record: who approved, edited or rejected what (with the state before and after), and
+every tool call with its query, the SQL behind it and the row count, never the rows. `/api/audit.jsonl` gives all of it.
+There are no roles yet, and the name typed at sign-in is not verified; put it behind your SSO proxy for that.
+
 ## Limits
 
 - PostgreSQL, MySQL / MariaDB and DuckDB files only (others need a dialect entry in `serve/db.py` and a JDBC driver).

@@ -5,7 +5,7 @@ is shown. A way to see what the reviewed vocabulary can answer without connectin
 from __future__ import annotations
 
 import json
-import threading
+import re
 import traceback
 import uuid
 
@@ -81,8 +81,33 @@ def _sql_behind(srv, query: str) -> str | None:
     return plan[at + 1:].strip() if at >= 0 else None
 
 
+def trace(srv, draft_id: str, tool: str, args: dict, res: dict) -> dict:
+    """What ran behind a tool call, for the page and for the audit record: the saved query as it ran, and the SQL sent to the database."""
+    from serve import saved
+    out: dict = {}
+    if res.get("isError"):
+        return out
+    if tool == "sparql":
+        out["sql"] = _sql_behind(srv, str(args.get("query", "")))
+    if tool == "run_saved_query":  # show the checked query that ran, not only its name
+        q = saved.get(draft_id, str(args.get("name") or "").strip())
+        out["saved"], out["ran"] = q["name"], saved.fill(q["sparql"], args.get("arguments") if isinstance(args.get("arguments"), dict) else {})
+        out["sql"] = _sql_behind(srv, out["ran"])
+    return out
+
+
+def audit_call(draft_id: str, via: str, tool: str, args: dict, res: dict, extra: dict) -> None:
+    """One line per tool call: the query, never the rows it returned."""
+    from serve import context
+    from server import auth
+    text = res["content"][0]["text"]
+    n = re.search(r"\((\d+) (?:results|rows)\)\s*$", text)
+    auth.record("tool.call", draft_id, tool, via=via, arguments=args, error=text[:300] if res.get("isError") else None,
+                rows=int(n.group(1)) if n else None, draft_version=context.draft_stamp(draft_id), **extra)
+
+
 def _run(chat_id: str) -> None:
-    from serve import mcp_http, saved  # import server.drafts
+    from serve import mcp_http  # imports server.drafts
     with D.db() as c:
         r = dict(c.execute("SELECT * FROM draft_chats WHERE id=?", (chat_id,)).fetchone())
         d = dict(c.execute("SELECT provider FROM drafts WHERE id=?", (r["draft_id"],)).fetchone())
@@ -114,12 +139,9 @@ def _run(chat_id: str) -> None:
             args = out.get("arguments") if isinstance(out.get("arguments"), dict) else {}
             res = srv.handle({"method": "tools/call", "id": len(steps) + 1, "params": {"name": str(out["tool"]), "arguments": args}})["result"]
             steps.append({"tool": str(out["tool"]), "arguments": args, "result": res["content"][0]["text"], "error": bool(res.get("isError"))})
-            if out["tool"] == "sparql" and not res.get("isError"):
-                steps[-1]["sql"] = _sql_behind(srv, str(args.get("query", "")))
-            if out["tool"] == "run_saved_query" and not res.get("isError"):  # show the checked query that ran, not only its name
-                q = saved.get(r["draft_id"], str(args.get("name") or "").strip())
-                steps[-1]["saved"], steps[-1]["ran"] = q["name"], saved.fill(q["sparql"], args.get("arguments") if isinstance(args.get("arguments"), dict) else {})
-                steps[-1]["sql"] = _sql_behind(srv, steps[-1]["ran"])
+            extra = trace(srv, r["draft_id"], str(out["tool"]), args, res)
+            steps[-1].update(extra)
+            audit_call(r["draft_id"], "chat", str(out["tool"]), args, res, extra)
             with D.db() as c:
                 c.execute("UPDATE draft_chats SET steps=? WHERE id=?", (json.dumps(steps, ensure_ascii=False), chat_id))
         with D.db() as c:
@@ -135,7 +157,9 @@ def ui_ask(request: Request, draft_id: str, question: str = Form("")):
         cid = str(uuid.uuid4())
         with D.db() as c:
             c.execute("INSERT INTO draft_chats (id,draft_id,question,status,steps,created_at) VALUES (?,?,?,?,?,?)", (cid, draft_id, question.strip(), "running", "[]", D.now()))
-        threading.Thread(target=_run, args=(cid,), daemon=True).start()
+        from server import auth
+        auth.record("chat.ask", draft_id, question=question.strip())
+        auth.thread(_run, cid).start()
     return templates.TemplateResponse(request, "draft_panel.html", D._panel_ctx(draft_id, "all", None, "chat"))
 
 

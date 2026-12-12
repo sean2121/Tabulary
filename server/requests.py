@@ -264,7 +264,9 @@ def ui_ask(request: Request, draft_id: str, table: str = Form(...), comment: str
     with D.db() as c:
         c.execute("INSERT INTO draft_requests (id,draft_id,table_name,item_id,comment,status,created_at) VALUES (?,?,?,?,?,?,?)",
                   (rid, draft_id, table, item_id or None, comment.strip(), "pending", D.now()))
-    threading.Thread(target=_run, args=(rid,), daemon=True).start()
+    from server import auth
+    auth.record("request.ask", draft_id, table, comment=comment.strip())
+    auth.thread(_run, rid).start()
     return templates.TemplateResponse(request, "ask_box.html", _box_ctx(draft_id, table))
 
 
@@ -291,5 +293,7 @@ def ui_decide(request: Request, req_id: str, action: str):
     else:
         with D.db() as c:
             c.execute("UPDATE draft_requests SET status='discarded', decided_at=? WHERE id=?", (D.now(), req_id))
+    from server import auth
+    auth.record("request." + action, req["draft_id"], req["table_name"], comment=req["comment"], operations=json.loads(req["operations"] or "[]"))
     # re-render the whole panel so rows, tabs and the class list reflect the change
     return templates.TemplateResponse(request, "draft_panel.html", D._panel_ctx(req["draft_id"], "all", req["table_name"]))

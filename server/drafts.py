@@ -359,6 +359,8 @@ def create_draft(body: DraftIn) -> dict:
     with db() as c:
         c.execute("INSERT INTO drafts (id,status,created_at,step,conninfo,connection_id,schema_name,provider,stats_level,domain,ns,instructions) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
                   (did, "running", now(), "queued", shown, body.connection_id, body.schema_name, body.provider, body.stats_level, body.domain, body.ns, (body.instructions or "").strip()[:2000] or None))
+    from server import auth
+    auth.record("draft.create", did, shown, schema=body.schema_name, llm=body.provider, sent_to_llm=body.stats_level, domain=body.domain, instructions=body.instructions)
     threading.Thread(target=run_draft, args=(did, ci, pw, body.schema_name, body.provider, body.stats_level, prompt_hint(body.domain, body.instructions), body.ns), daemon=True).start()
     return {"id": did, "status": "running"}
 
@@ -453,6 +455,7 @@ def _decide(item_id: str, decision: str, name, label, comment, expression: str |
         r = c.execute("SELECT * FROM draft_items WHERE id=?", (item_id,)).fetchone()
         if not r:
             raise HTTPException(404)
+        before = dict(r)
         if decision == "approve":
             if name is not None and not re.match(r"^[A-Za-z][A-Za-z0-9_]*$", name):
                 raise HTTPException(400, "name must be an identifier (letters, digits, underscore)")
@@ -471,7 +474,8 @@ def _decide(item_id: str, decision: str, name, label, comment, expression: str |
         d["detail"] = json.loads(d["detail"]) if d["detail"] else {}
         if d["kind"] == "dtprop":
             d["col"] = _columns(d["draft_id"]).get(_first_column(d))
-    from server import links  # imports this module
+    from server import auth, links  # import this module
+    auth.record("item." + decision, d["draft_id"], auth.item_target(d), before=auth.item_state(before), after=auth.item_state(d))
     return links.attach([d])[0]
 
 
@@ -654,5 +658,9 @@ def ui_classes(request: Request, draft_id: str, table: str | None = None, status
 def ui_approve_all(request: Request, draft_id: str, table: str, status: str = Form("all")):
     """Approve every item of one table that is still waiting for review (auto items stay auto)."""
     with db() as c:
+        waiting = [dict(r) for r in c.execute("SELECT kind, table_name, key FROM draft_items WHERE draft_id=? AND table_name=? AND status='review'", (draft_id, table))]
         c.execute("UPDATE draft_items SET status='approved', decided_at=? WHERE draft_id=? AND table_name=? AND status='review'", (now(), draft_id, table))
+    if waiting:
+        from server import auth
+        auth.record("item.approve_all", draft_id, table, items=[f"{w['kind']} {w['key']}" for w in waiting])
     return templates.TemplateResponse(request, "draft_panel.html", _panel_ctx(draft_id, status, table))

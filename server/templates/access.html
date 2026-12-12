@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<title>Access and audit · Bottom-up Ontology</title>
+<link rel="stylesheet" href="/static/pico.min.css">
+<style>
+  :root { --pico-font-size: 92%; --pico-font-family: Inter, "Segoe UI", system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif; }
+  body { background: #e9edf2; max-width: 1200px; margin: 0 auto; padding: 1rem 1.25rem 3rem; }
+  section { background: #fff; border: 1px solid #cdd4de; border-radius: 10px; padding: 1rem 1.2rem; margin-bottom: 1rem; }
+  h1 { font-size: 1.15rem; } h2 { font-size: 1rem; } table { font-size: .84rem; } td, th { padding: .3rem .5rem; vertical-align: top; }
+  .muted, small { color: #556070; } .bad { color: #b3261e; } .good { color: #1a7f4b; }
+  form.inline { display: flex; gap: .5rem; align-items: center; margin: 0; } form.inline input { margin: 0; max-width: 26rem; } form.inline button { margin: 0; width: auto; }
+  td.nw, th { white-space: nowrap; } form.inline input { width: 26rem; flex: none; }
+  td form { margin: 0; } td button { all: unset; cursor: pointer; color: var(--pico-primary); }
+  code.tok { display: block; padding: .5rem .7rem; user-select: all; overflow-wrap: anywhere; }
+  td.detail { overflow-wrap: anywhere; font-family: var(--pico-font-family-monospace); font-size: .76rem; color: #333e4d; }
+</style>
+</head>
+<body>
+<h1><a href="/">Bottom-up Ontology</a> · Access and audit</h1>
+
+<section>
+  <h2>Access</h2>
+  {% if who.on %}
+  <p><span class="good">Access control is on.</span> Signed in as <b>{{ who.actor }}</b>.</p>
+  {% else %}
+  <p><span class="bad">Access control is off:</span> anyone who can reach this port can read the draft and query the database.
+     Set <code>BUO_TOKEN</code> in <code>.env</code> and restart to turn it on.</p>
+  {% endif %}
+  <h2>Client tokens</h2>
+  <p class="muted">One per MCP client. A client token opens <code>/mcp</code> only, and each can be revoked on its own.</p>
+  {% if new_token %}
+  <p>Token for <b>{{ new_name }}</b>. It is shown once:</p>
+  <code class="tok">{{ new_token }}</code>
+  <p class="muted">Claude Code: <code>claude mcp add --transport http bottom-up-ontology {{ request.base_url }}mcp --header "Authorization: Bearer {{ new_token }}"</code></p>
+  {% endif %}
+  {% if tokens %}
+  <table><tr><th>Client</th><th>Made</th><th>By</th><th>Last used</th><th></th></tr>
+  {% for t in tokens %}<tr><td>{{ t.name }}</td><td>{{ t.created_at }}</td><td>{{ t.created_by }}</td><td>{{ t.last_used_at or 'never' }}</td>
+    <td><form method="post" action="/ui/tokens/{{ t.id }}/revoke"><button>Revoke</button></form></td></tr>{% endfor %}
+  </table>
+  {% endif %}
+  {% if error %}<p class="bad">{{ error }}</p>{% endif %}
+  <form class="inline" method="post" action="/ui/tokens">
+    <input name="name" placeholder="client, e.g. Claude Code on Ken's laptop" required>
+    <button {{ '' if who.on else 'disabled' }}>Make a token</button>
+  </form>
+</section>
+
+<section>
+  <h2>Audit record</h2>
+  <p class="muted">The latest {{ audit|length }} entries, newest first. Queries are recorded, the rows they returned are not.
+     Everything: <a href="/api/audit.jsonl">audit.jsonl</a>.</p>
+  <table><tr><th>When (UTC)</th><th>Who</th><th>What</th><th>On</th><th>Detail</th></tr>
+  {% for a in audit %}<tr><td class="nw">{{ a.at[:19]|replace('T', ' ') }}</td><td class="nw">{{ a.actor }}</td><td class="nw">{{ a.action }}</td>
+    <td>{{ a.target or '' }}{% if a.draft_id %}<br><a class="muted" href="/ui/drafts/{{ a.draft_id }}">draft {{ a.draft_id[:8] }}</a>{% endif %}</td>
+    <td class="detail">{{ a.detail|tojson if a.detail else '' }}</td></tr>{% endfor %}
+  </table>
+</section>
+</body>
+</html>

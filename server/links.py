@@ -94,6 +94,8 @@ def ui_add(request: Request, item_id: str, uri: str = Form(""), match: str = For
         if not r:
             raise HTTPException(404) from None
         return _row(request, r["draft_id"], r["table_name"], item_id, link_error=str(e), link_form={"uri": uri, "match": match})
+    from server import auth
+    auth.record("link.add", it["draft_id"], f"{it['table_name']} {item_id}", uri=uri.strip(), match=match)
     return _row(request, it["draft_id"], it["table_name"], item_id)
 
 
@@ -108,4 +110,6 @@ def ui_decide(request: Request, link_id: str, action: str):
             raise HTTPException(404)
         c.execute("UPDATE draft_links SET status=?, decided_at=? WHERE id=?", ("approved" if action == "approve" else "rejected", D.now(), link_id))
         table = c.execute("SELECT table_name FROM draft_items WHERE id=?", (r["item_id"],)).fetchone()["table_name"]
+    from server import auth
+    auth.record("link." + action, r["draft_id"], f"{table} {r['item_id']}", uri=r["uri"], before=r["status"])
     return _row(request, r["draft_id"], table, r["item_id"])

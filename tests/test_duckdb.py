@@ -4,9 +4,11 @@ import pytest
 duckdb = pytest.importorskip("duckdb")
 pytest.importorskip("duckdb_engine")
 
-from dm_proto import dm_proto as dmp  # noqa: E402
+from server import drafts as D  # noqa: E402
 from serve import db as DB  # noqa: E402
 from serve import direct_mapping  # noqa: E402
+
+dmp = D.dmp  # the module as the application loads it
 
 
 @pytest.fixture()

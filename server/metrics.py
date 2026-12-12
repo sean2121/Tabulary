@@ -145,6 +145,8 @@ def ui_add(request: Request, draft_id: str, table: str, name: str = Form(""), la
     ctx_extra: dict = {}
     try:
         add(draft_id, table, name, label, comment, expression)
+        from server import auth
+        auth.record("metric.add", draft_id, table, name=name, label=label, comment=comment, expression=expression)
     except ValueError as e:  # keep what was typed and say what is wrong
         ctx_extra = {"metric_error": str(e), "metric_form": {"name": name, "label": label, "comment": comment, "expression": expression}}
     return templates.TemplateResponse(request, "draft_panel.html", {**D._panel_ctx(draft_id, status, table), **ctx_extra})

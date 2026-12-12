@@ -8,7 +8,8 @@ Mcp-Session-Id), so GET (server-initiated SSE stream) answers 405 and DELETE 200
 
 The database behind a draft is the saved connection it was created from (drafts.connection_id); its password is
 the environment variable that connection names, which reaches the container through docker compose's env_file.
-No authentication: the web UI has none either; both are meant for a trusted network.
+With BUO_TOKEN set, every request needs `Authorization: Bearer <token>` (server/auth.py): the shared token or a
+client token from the Access page. Each tool call is written to the audit record.
 """
 from __future__ import annotations
 
@@ -73,7 +74,16 @@ async def _post(request: Request, draft_id: str | None) -> Response:
         mid = body.get("id") if isinstance(body, dict) else None
         return JSONResponse({"jsonrpc": "2.0", "id": mid, "result": {"content": [{"type": "text", "text": f"error: {e}"}], "isError": True}})
     msgs = body if isinstance(body, list) else [body]
-    out = [r for r in (srv.handle(m) for m in msgs if isinstance(m, dict)) if r is not None]
+    out = []
+    for m in (m for m in msgs if isinstance(m, dict)):
+        r = srv.handle(m)
+        if r is not None:
+            out.append(r)
+        if m.get("method") == "tools/call" and r and "result" in r:
+            from server import chat
+            p = m.get("params") or {}
+            tool, args = str(p.get("name", "")), p.get("arguments") if isinstance(p.get("arguments"), dict) else {}
+            chat.audit_call(srv.draft_id, "mcp", tool, args, r["result"], {k: v for k, v in chat.trace(srv, srv.draft_id, tool, args, r["result"]).items() if k != "saved"})
     if not out:  # notifications only
         return Response(status_code=202)
     return JSONResponse(out if isinstance(body, list) else out[0])

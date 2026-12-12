@@ -9,7 +9,7 @@ services:
       POSTGRES_USER: buo
       POSTGRES_PASSWORD: ${DEMO_DB_PASSWORD:-buo}
     ports:
-      - "${PG_PORT:-5433}:5432"
+      - "127.0.0.1:${PG_PORT:-5433}:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./db/init:/docker-entrypoint-initdb.d:ro
@@ -24,7 +24,7 @@ services:
       postgres:
         condition: service_healthy
     ports:
-      - "${APP_PORT:-8000}:8000"
+      - "${APP_BIND:-127.0.0.1}:${APP_PORT:-8000}:8000"   # this machine only; APP_BIND=0.0.0.0 opens it to the network (set BUO_TOKEN first)
     env_file:
       - path: .env
         required: false   # BUO_PW_* passwords for your own databases reach the container this way
