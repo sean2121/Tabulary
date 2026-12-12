@@ -32,7 +32,7 @@ from serve import db as DB
 from server import drafts as D  # noqa: E402
 from server import env as E  # noqa: E402  (loads .env)
 
-VERSION = "0.1"
+VERSION = "0.1.0"
 PROTOCOL = "2025-06-18"
 
 
