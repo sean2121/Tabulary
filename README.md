@@ -1,9 +1,13 @@
+<p align="center"><img src="docs/logo.gif" width="150" alt="A database table whose columns rise into a graph of classes"></p>
+
 # Bottom-up Ontology
 
 Draft an OWL ontology from a PostgreSQL or MySQL database with an LLM, review it in a web UI, and query the live
 database with SPARQL through [Ontop](https://ontop-vkg.org/).
 
-![Review screen](docs/review.png)
+**[Tutorial →](docs/tutorial.md)** From a sample database to questions, step by step, with screenshots.
+
+[![Tour: pick a database, review the draft, ask a question](docs/tour.gif)](docs/tutorial.md)
 
 ## Run
 
@@ -14,8 +18,7 @@ open http://localhost:8000/
 ```
 
 Demo databases are registered on first start. Settings are described in `.env.example`.
-
-[Tutorial](docs/tutorial.md): from a sample database to questions, step by step.
+Next: the [tutorial](docs/tutorial.md).
 
 ## How it works
 
