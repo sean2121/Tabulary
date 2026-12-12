@@ -187,13 +187,13 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--draft", help="draft id (default: latest finished draft)")
     ap.add_argument("--connection", help="id of a connection saved in the Bottom-up Ontology UI")
-    ap.add_argument("--conninfo", help='libpq connection string without password, e.g. "host=localhost port=5433 dbname=tabulary user=tabulary"; set PGPASSWORD')
+    ap.add_argument("--conninfo", help='libpq connection string without password, e.g. "host=localhost port=5433 dbname=buo user=buo"; set PGPASSWORD')
     ap.add_argument("--tools", help="comma-separated subset of tools to expose (benchmarking)")
     a = ap.parse_args()
     draft_id = a.draft or context.latest_done_draft_id()
     if not draft_id:
         sys.exit("no finished draft found")
-    conninfo, pw = E.split_password(a.conninfo or os.environ.get("BUO_CONNINFO") or os.environ.get("TABULARY_CONNINFO") or "")
+    conninfo, pw = E.split_password(a.conninfo or os.environ.get("BUO_CONNINFO") or "")
     env = E.pg_env(pw)
     if a.connection:
         from server import connections as C

@@ -32,7 +32,7 @@ import el_proto as el  # noqa: E402  (load_schema, words, set_provider, _cache_p
 BOOT_OBDA = ROOT / "bench" / "insurance" / "boot.obda"  # benchmark input (insurance demo on Postgres)
 GOLD = ROOT / "el_proto" / "gold_r2rml.yaml"
 OUT = HERE / "out"  # default output directory
-BOOT_PREFIX = "urn:tabulary:boot:/"
+BOOT_PREFIX = "urn:buo:boot:/"
 
 # ──────────────────────────────── 0. Input (catalog JSON or benchmark YAML) ────────────────────────────────
 
@@ -104,7 +104,7 @@ def parse_obda(path: Path, schema: str | None = None) -> list[dict]:
 
 
 def table_of(iri: str) -> str:
-    """urn:tabulary:boot:/CLAIM/... or urn:tabulary:boot:/CLAIM#COL → CLAIM"""
+    """urn:buo:boot:/CLAIM/... or urn:buo:boot:/CLAIM#COL → CLAIM"""
     rest = iri[len(BOOT_PREFIX):]
     return re.split(r"[/#]", rest, 1)[0]
 

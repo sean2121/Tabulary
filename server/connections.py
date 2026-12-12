@@ -20,7 +20,7 @@ from serve import db as DB
 from server import env as E
 
 ROOT = Path(__file__).resolve().parent.parent
-DB_PATH = Path(os.environ.get("BUO_DATA_DIR", os.environ.get("TABULARY_DATA_DIR") or str(ROOT / "data"))) / "tabulary.db"
+DB_PATH = Path(os.environ.get("BUO_DATA_DIR", str(ROOT / "data"))) / "buo.db"
 templates = Jinja2Templates(directory=str(ROOT / "server" / "templates"))
 router = APIRouter()
 
@@ -28,11 +28,11 @@ KINDS = [(d.kind, d.label, True) for d in DB.DIALECTS.values()] + [("sqlserver",
 PORTS = {d.kind: d.default_port for d in DB.DIALECTS.values()}
 _DEMO_HOST, _DEMO_PORT = os.environ.get("DEMO_DB_HOST", "localhost"), int(os.environ.get("DEMO_DB_PORT", "5433"))
 SEED = [  # demo databases from docker-compose.yml, registered on first start
-    {"name": "Insurance demo", "host": _DEMO_HOST, "port": _DEMO_PORT, "dbname": "tabulary", "user": "tabulary", "password_env": "DEMO_DB_PASSWORD"},
-    {"name": "University demo (Ontop tutorial)", "host": _DEMO_HOST, "port": _DEMO_PORT, "dbname": "uni", "user": "tabulary", "password_env": "DEMO_DB_PASSWORD"},
-    {"name": "Retail demo (abbreviated names, no foreign keys)", "host": _DEMO_HOST, "port": _DEMO_PORT, "dbname": "retail", "user": "tabulary", "password_env": "DEMO_DB_PASSWORD"},
+    {"name": "Insurance demo", "host": _DEMO_HOST, "port": _DEMO_PORT, "dbname": "buo", "user": "buo", "password_env": "DEMO_DB_PASSWORD"},
+    {"name": "University demo (Ontop tutorial)", "host": _DEMO_HOST, "port": _DEMO_PORT, "dbname": "uni", "user": "buo", "password_env": "DEMO_DB_PASSWORD"},
+    {"name": "Retail demo (abbreviated names, no foreign keys)", "host": _DEMO_HOST, "port": _DEMO_PORT, "dbname": "retail", "user": "buo", "password_env": "DEMO_DB_PASSWORD"},
 ]
-os.environ.setdefault("DEMO_DB_PASSWORD", "tabulary")  # the demo Postgres default from docker-compose.yml
+os.environ.setdefault("DEMO_DB_PASSWORD", "buo")  # the demo Postgres default from docker-compose.yml
 
 
 def db() -> sqlite3.Connection:
@@ -51,7 +51,7 @@ with db() as _c:
     if "password_env" not in [r[1] for r in _c.execute("PRAGMA table_info(connections)")]:
         # migration from plaintext passwords: the column stays (SQLite), its contents are wiped; demo rows point at DEMO_DB_PASSWORD
         _c.execute("ALTER TABLE connections ADD COLUMN password_env TEXT")
-        _c.execute("UPDATE connections SET password_env='DEMO_DB_PASSWORD' WHERE user='tabulary' AND dbname IN ('tabulary','uni')")
+        _c.execute("UPDATE connections SET password_env='DEMO_DB_PASSWORD' WHERE user='buo' AND dbname IN ('buo','uni')")
         _c.execute("UPDATE connections SET password=NULL")
     if not _c.execute("SELECT 1 FROM connections LIMIT 1").fetchone():
         for s in SEED:

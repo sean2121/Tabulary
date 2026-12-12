@@ -27,7 +27,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "el_proto"))
 import el_proto as el  # noqa: E402
 
-DB_PATH = Path(os.environ.get("BUO_DATA_DIR", os.environ.get("TABULARY_DATA_DIR") or str(ROOT / "data"))) / "tabulary.db"
+DB_PATH = Path(os.environ.get("BUO_DATA_DIR", str(ROOT / "data"))) / "buo.db"
 DB_PATH.parent.mkdir(exist_ok=True)
 templates = Jinja2Templates(directory=str(ROOT / "server" / "templates"))
 app = FastAPI(title="Bottom-up Ontology")
@@ -222,7 +222,7 @@ def export_ttl(job_id: str) -> str:
     """Export accepted (auto + approved) mappings as Turtle. table -> class, column -> datatype property, FK -> object property."""
     with db() as c:
         rows = c.execute("SELECT * FROM mappings WHERE job_id=? AND status IN ('auto','approved') ORDER BY table_name, kind", (job_id,)).fetchall()
-    base = "urn:tabulary:schema:"
+    base = "urn:buo:schema:"
     lines = [
         "@prefix owl: <http://www.w3.org/2002/07/owl#> .",
         "@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .",
@@ -270,7 +270,7 @@ def export_obda(job_id: str) -> str:
 
     out = [
         "[PrefixDeclaration]",
-        ":\t\turn:tabulary:data:",
+        ":\t\turn:buo:data:",
         "in:\t\thttp://data.world/schema/insurance/",
         "schema:\thttps://schema.org/",
         "xsd:\t\thttp://www.w3.org/2001/XMLSchema#",

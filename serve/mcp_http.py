@@ -4,7 +4,7 @@ POST /mcp            latest finished draft
 POST /mcp/{draft}    a specific draft
 The body is one JSON-RPC message (or a batch); the reply is application/json. The server is stateless (no
 Mcp-Session-Id), so GET (server-initiated SSE stream) answers 405 and DELETE 200. Register in Claude Code with
-  claude mcp add --transport http tabulary http://localhost:8000/mcp
+  claude mcp add --transport http bottom-up-ontology http://localhost:8000/mcp
 
 The database behind a draft is the saved connection it was created from (drafts.connection_id); its password is
 the environment variable that connection names, which reaches the container through docker compose's env_file.

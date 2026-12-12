@@ -39,7 +39,7 @@ grossMarginPct over Sale:  (SUM(net_sales_amount) - SUM(cost_amount)) / NULLIF(S
 ## Use it from an LLM client (MCP)
 
 ```sh
-claude mcp add --transport http tabulary http://localhost:8000/mcp
+claude mcp add --transport http bottom-up-ontology http://localhost:8000/mcp
 ```
 
 Tools: `describe_schema`, `sparql`, `query_sql`, `distinct_values`. The latest finished draft is served;
@@ -57,5 +57,6 @@ Tools: `describe_schema`, `sparql`, `query_sql`, `distinct_values`. The latest f
 Apache-2.0. Third-party material: insurance demo data from
 [datadotworld/cwd-benchmark-data](https://github.com/datadotworld/cwd-benchmark-data) (Apache-2.0);
 university demo data from [ontop/ontop-tutorial](https://github.com/ontop/ontop-tutorial), downloaded at
-runtime; [Ontop](https://ontop-vkg.org/) (Apache-2.0), downloaded into the image;
+runtime; the test fixture in `tests/` is a draft made from the ontology tutorial data of
+[microsoft/fabric-samples](https://github.com/microsoft/fabric-samples) (MIT); [Ontop](https://ontop-vkg.org/) (Apache-2.0), downloaded into the image;
 [Pico CSS](https://picocss.com/) (MIT) and [htmx](https://htmx.org/) (0BSD) in `server/static/`.

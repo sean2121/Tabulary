@@ -52,7 +52,7 @@ def run_one(cfg: Path, q: str, model: str, timeout: int) -> tuple[str, str, floa
     env = {k: v for k, v in os.environ.items() if k != "CLAUDECODE"}
     t0 = time.time()
     r = subprocess.run(["claude", "-p", PROMPT.format(q=q), "--mcp-config", str(cfg), "--strict-mcp-config",
-                        "--allowedTools", "mcp__tabulary__*", "--model", model, "--output-format", "text"],
+                        "--allowedTools", "mcp__bottom-up-ontology__*", "--model", model, "--output-format", "text"],
                        capture_output=True, text=True, timeout=timeout, env=env, cwd=tempfile.gettempdir())
     out = r.stdout
     m = re.findall(r"ANSWER:\s*(.+)", out)
@@ -78,7 +78,7 @@ def main() -> None:
     with tempfile.TemporaryDirectory() as td:
         for cond in a.conditions.split(","):
             cfg = Path(td) / f"{cond}.json"
-            cfg.write_text(json.dumps({"mcpServers": {"tabulary": {"command": server_cmd(cond, a.draft, a.connection)[0],
+            cfg.write_text(json.dumps({"mcpServers": {"bottom-up-ontology": {"command": server_cmd(cond, a.draft, a.connection)[0],
                                                                     "args": server_cmd(cond, a.draft, a.connection)[1:]}}}))
             for x in qs:
                 try:

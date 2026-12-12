@@ -33,7 +33,6 @@
 <div class="detail">
   {% if current %}
   {% include "detail_head.html" %}
-  {% if link_note %}<p class="linknote">{{ link_note }}</p>{% endif %}
   {% if instances %}
   {% if instances.error %}<p class="bad">✕ {{ instances.error }}</p>
   {% elif not instances.rows %}<p class="empty">No rows in <code>{{ table|lower }}</code>.</p>
@@ -102,17 +101,6 @@
       <datalist id="rel-cols">{% for c in relatable.columns %}<option value="{{ c }}">{% endfor %}</datalist>
       {% if relation_error %}<p class="bad">✕ {{ relation_error }}</p>{% endif %}
       <button type="submit" class="btn primary">Check and add</button>
-    </form>
-  </details>
-  {% endif %}
-  {% if not current.shared %}
-  <details class="addmetric next"{% if link_error %} open{% endif %}>
-    <summary>+ Suggest links to schema.org</summary>
-    <form hx-post="/ui/drafts/{{ d.id }}/tables/{{ table }}/links" hx-target="#panel" hx-swap="outerHTML" hx-disabled-elt="find button">
-      <input type="hidden" name="status" value="{{ status }}">
-      <p class="muted">A link says that a term of {{ current.class_name }} means the same as a term defined elsewhere, by its IRI. To link one term to any vocabulary, use the link button on its row and type the IRI. Here the LLM proposes schema.org links for all terms of this class; they wait on their rows for your approval.</p>
-      {% if link_error %}<p class="bad">✕ {{ link_error }}</p>{% endif %}
-      <button type="submit" class="btn primary">Suggest links</button>
     </form>
   </details>
   {% endif %}

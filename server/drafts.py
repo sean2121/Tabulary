@@ -35,8 +35,8 @@ import el_proto as el  # noqa: E402  (dm_proto adds el_proto to sys.path)
 from serve import db as DB
 from server import env as E  # noqa: E402  (.env loading, PGPASSWORD handling)
 
-DATA_DIR = Path(os.environ.get("BUO_DATA_DIR", os.environ.get("TABULARY_DATA_DIR") or str(ROOT / "data")))
-DB_PATH = DATA_DIR / "tabulary.db"
+DATA_DIR = Path(os.environ.get("BUO_DATA_DIR", str(ROOT / "data")))
+DB_PATH = DATA_DIR / "buo.db"
 ONTOP_HOME = Path(os.environ.get("ONTOP_HOME", "/opt/ontop"))  # directory that contains the `ontop` launcher
 WORK = DATA_DIR / "drafts"
 WORK.mkdir(parents=True, exist_ok=True)
@@ -45,7 +45,7 @@ if not (ONTOP_HOME / "ontop").exists():
 templates = Jinja2Templates(directory=str(ROOT / "server" / "templates"))
 router = APIRouter()
 AUTO_ACCEPT = 0.9
-DEFAULT_CONNINFO = f"host={os.environ.get('DEMO_DB_HOST', 'localhost')} port={os.environ.get('DEMO_DB_PORT', '5433')} dbname=tabulary user=tabulary"  # password: PGPASSWORD / DEMO_DB_PASSWORD
+DEFAULT_CONNINFO = f"host={os.environ.get('DEMO_DB_HOST', 'localhost')} port={os.environ.get('DEMO_DB_PORT', '5433')} dbname=buo user=buo"  # password: PGPASSWORD / DEMO_DB_PASSWORD
 
 
 def db() -> sqlite3.Connection:
@@ -128,7 +128,7 @@ def run_draft(draft_id: str, conninfo: str, password: str | None, schema: str, p
         jdbc.touch(mode=0o600)
         jdbc.write_text(_jdbc_props(conninfo, password))
         try:
-            r = subprocess.run(["bash", "./ontop", "bootstrap", "-b", "urn:tabulary:boot:/", "-p", str(jdbc), "-m", str(wd / "boot.obda"), "-t", str(wd / "boot.owl")],
+            r = subprocess.run(["bash", "./ontop", "bootstrap", "-b", "urn:buo:boot:/", "-p", str(jdbc), "-m", str(wd / "boot.obda"), "-t", str(wd / "boot.owl")],
                                cwd=ONTOP_HOME, capture_output=True, text=True, timeout=1800)
         finally:
             jdbc.unlink(missing_ok=True)

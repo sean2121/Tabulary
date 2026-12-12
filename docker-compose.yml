@@ -5,16 +5,16 @@ services:
   postgres:
     image: postgres:15
     environment:
-      POSTGRES_DB: tabulary
-      POSTGRES_USER: tabulary
-      POSTGRES_PASSWORD: ${DEMO_DB_PASSWORD:-tabulary}
+      POSTGRES_DB: buo
+      POSTGRES_USER: buo
+      POSTGRES_PASSWORD: ${DEMO_DB_PASSWORD:-buo}
     ports:
       - "${PG_PORT:-5433}:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./db/init:/docker-entrypoint-initdb.d:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U tabulary -d tabulary"]
+      test: ["CMD-SHELL", "pg_isready -U buo -d buo"]
       interval: 3s
       retries: 20
 
@@ -32,7 +32,7 @@ services:
       ONTOP_HOME: /opt/ontop   # pinned: a host-side ONTOP_HOME in .env must not leak in through env_file
       DEMO_DB_HOST: postgres
       DEMO_DB_PORT: "5432"
-      DEMO_DB_PASSWORD: ${DEMO_DB_PASSWORD:-tabulary}
+      DEMO_DB_PASSWORD: ${DEMO_DB_PASSWORD:-buo}
       DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434/v1}
